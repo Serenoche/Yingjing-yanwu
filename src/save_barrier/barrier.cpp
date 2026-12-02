@@ -10,6 +10,7 @@
 #include "checkpoint_build_config.hpp"
 #include "checkpoint_parser_profiles.hpp"
 #endif
+#include <atomic>
 #include <mutex>
 
 #if !defined(_WIN64)
@@ -45,6 +46,11 @@ struct Scalar { std::size_t offset; std::size_t length; unsigned char bytes[8]; 
 std::vector<Scalar> saved_scalars;
 pbz_compat::VerifiedIdentity verified_native_identity;
 const pbz_bindings::Profile* active_profile=nullptr;
+std::atomic<std::size_t> json_dispatch_offset{pbz_bindings::ManagerLayout{}.dispatch_flag};
+
+const pbz_bindings::ManagerLayout& manager_layout() {
+    return (active_profile ? *active_profile : pbz_bindings::reference).manager;
+}
 
 bool read_native_image(std::uintptr_t address,void* output,std::size_t length) {
     return pbz_barrier::read_bytes(reinterpret_cast<const void*>(address),output,length);
@@ -59,7 +65,7 @@ bool query_native_image(std::uintptr_t address,pbz_compat::Region& output) {
 
 void* __fastcall json_failure(void* manager, unsigned char* result, void* save_parameter, void*) {
     if (result) *result = 1; // ESaveLoadResultType::Failed.
-    if (manager) *(static_cast<unsigned char*>(manager) + 0x558) = 0;
+    if (manager) *(static_cast<unsigned char*>(manager) + json_dispatch_offset.load(std::memory_order_relaxed)) = 0;
     if (save_parameter) {
         auto string = static_cast<unsigned char*>(save_parameter) + 0x78;
         void* allocation = nullptr;
@@ -176,7 +182,7 @@ bool manager_memory_valid(void* manager, std::string& reason) {
     const auto start = reinterpret_cast<std::uintptr_t>(manager);
     if (VirtualQuery(manager, &region, sizeof(region)) != sizeof(region) || region.State != MEM_COMMIT
         || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
-        || start + 0x660 > reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize) {
+        || start + manager_layout().readable_size > reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize) {
         reason = "manager memory is not readable"; return false;
     }
     const DWORD protection = region.Protect & 0xFF;
@@ -196,7 +202,9 @@ bool manager_memory_valid(void* manager, std::string& reason) {
 bool manager_ready(void* manager, std::string& reason, bool& busy, bool for_arm) {
     busy = false;
     if (!manager_memory_valid(manager, reason)) return false;
-    const std::size_t flags[] = {0x220, 0x238, 0x278, 0x279, 0x450, 0x558, 0x592};
+    const auto& layout = manager_layout();
+    const std::size_t flags[] = {0x220, 0x238, 0x278, 0x279,
+        layout.pending_save, layout.dispatch_flag, layout.in_flight_semantic};
     for (const auto offset : flags) {
         unsigned char value = 0;
         if (!read_memory(static_cast<unsigned char*>(manager) + offset, value)) {
@@ -215,8 +223,8 @@ bool manager_ready(void* manager, std::string& reason, bool& busy, bool for_arm)
         }
         std::uint64_t suspension = 0;
         std::uint32_t suspension_kind = 0;
-        if (!read_memory(static_cast<unsigned char*>(manager) + 0x650, suspension)
-            || !read_memory(static_cast<unsigned char*>(manager) + 0x658, suspension_kind)) {
+        if (!read_memory(static_cast<unsigned char*>(manager) + layout.retry_deadline, suspension)
+            || !read_memory(static_cast<unsigned char*>(manager) + layout.retry_count, suspension_kind)) {
             reason = "native suspension state is unreadable"; return false;
         }
         if (suspension || suspension_kind) busy = true;
@@ -226,7 +234,7 @@ bool manager_ready(void* manager, std::string& reason, bool& busy, bool for_arm)
         reason = "summary cache state is unreadable"; return false;
     }
     if (summary_ready != 1) busy = true;
-    const std::size_t arrays[] = {0x510, 0x560};
+    const std::size_t arrays[] = {layout.pending_callbacks, layout.in_flight_callbacks};
     for (const auto offset : arrays) {
         std::int32_t number = 0, capacity = 0;
         if (!read_memory(static_cast<unsigned char*>(manager) + offset + 8, number)
@@ -241,14 +249,15 @@ bool manager_ready(void* manager, std::string& reason, bool& busy, bool for_arm)
 }
 
 bool capture_scalars(void* manager, std::string& reason) {
+    const auto& layout = manager_layout();
     std::vector<Scalar> snapshot = {{0x1A8,8,{}}, {0x1B0,1,{}}, {0x208,1,{}}, {0x210,8,{}}, {0x218,8,{}},
         {0x220,1,{}}, {0x228,8,{}}, {0x230,8,{}}, {0x238,1,{}}, {0x2A4,8,{}},
-        {0x3A1,1,{}}, {0x3A2,1,{}}, {0x438,1,{}}, {0x558,1,{}}, {0x591,1,{}},
+        {0x3A1,1,{}}, {0x3A2,1,{}}, {layout.retry_flag,1,{}}, {layout.dispatch_flag,1,{}}, {layout.force_flag,1,{}},
         // The native failed-write path retains a double retry deadline and
         // retry count after its queue drains. They belong to this transaction,
         // just like its generation/force state; restore the entry snapshot only
         // at the existing quiescent Disarm boundary, never clear live queues.
-        {0x650,8,{}}, {0x658,4,{}}};
+        {layout.retry_deadline,8,{}}, {layout.retry_count,4,{}}};
     for (auto& scalar : snapshot) {
         SIZE_T amount = 0;
         if (!ReadProcessMemory(GetCurrentProcess(), static_cast<unsigned char*>(manager) + scalar.offset,
@@ -338,7 +347,7 @@ bool host_targets(std::vector<pbz_barrier::Patch>& patches, std::string& reason)
     remove_summary = reinterpret_cast<pbz_barrier::RemoveSummary>(base + profile.remove_rva);
 #if defined(PBZ_STOCK_CHECKPOINT)
     preset_parser = nullptr;
-    if (profile.reference_eligibility) {
+    if (&profile == &pbz_bindings::reference) {
         pbz_compat::Image image;
         const auto& parser = pbz_checkpoint_parsers::reference;
         if (!pbz_compat::image_headers(reinterpret_cast<std::uintptr_t>(base), read_native_image, image)
@@ -346,8 +355,8 @@ bool host_targets(std::vector<pbz_barrier::Patch>& patches, std::string& reason)
             reason = "native-runtime-incompatible:ReferenceCheckpointParser"; return false;
         }
         preset_parser = reinterpret_cast<pbz_dropin::ParseObject>(base + parser.rva);
-    } else if (&profile != &pbz_bindings::legacy || !clone_engine.initialize_json || clone_engine.construct) {
-        reason = "native-runtime-incompatible:Legacy301524CheckpointProfile"; return false;
+    } else if (!clone_engine.initialize_json || clone_engine.construct) {
+        reason = "native-runtime-incompatible:CheckpointParserProfile"; return false;
     }
 #endif
     std::string allocation_failure;
@@ -395,7 +404,7 @@ bool confirm_entries_unchanged(const std::vector<EntryState>& states) {
 bool build_private_master(void* manager, const pbz_barrier::SharedJson& source,
     const pbz_dropin::SelectedPreset& preset, pbz_barrier::SharedJson& destination, std::string& reason) {
     return clone_engine.clone(manager, source, destination, reason)
-        && pbz_dropin::import_into_clone(manager, destination, preset, clone_engine, preset_parser, reason)
+        && pbz_dropin::import_into_clone(manager, source.object, destination, preset, clone_engine, preset_parser, reason)
         && pbz_dropin::invalidate_private_summaries(
             static_cast<unsigned char*>(manager) + 0x350, remove_summary, reason);
 }
@@ -455,6 +464,7 @@ int operation(Operation action) {
             }
             if (ok) {
                 refused = false; // Mutation is possible from this point onward.
+                json_dispatch_offset.store(manager_layout().dispatch_flag, std::memory_order_relaxed);
                 ok = pbz_barrier::transact(candidates, reason);
                 if (!ok) refused = confirm_entries_unchanged(initial_entries);
             }
@@ -519,6 +529,7 @@ int operation(Operation action) {
             auto cache = static_cast<unsigned char*>(manager) + 0x350;
             std::vector<std::wstring> keys;
             ok = pbz_barrier::collect_summary_keys(cache, keys, reason);
+            if (!ok) reason = "checkpoint restore summary read: " + reason;
             if (ok) {
                 if (!master_restored) {
                     const auto master = reinterpret_cast<pbz_barrier::SharedJson*>(static_cast<unsigned char*>(manager) + 0xD8);
@@ -529,6 +540,7 @@ int operation(Operation action) {
                     load_advanced(manager);
                 }
                 ok = pbz_barrier::remove_summary_keys(cache, keys, remove_summary, reason);
+                if (!ok) reason = "checkpoint restore summary clear: " + reason;
                 if (ok) prepared = true;
             }
         } else if (ok && action == Operation::disarm) {
@@ -585,7 +597,7 @@ template <typename Type> void inspect_field(void* manager, std::size_t offset, c
 }
 
 bool inspect_vetoes(void* manager, std::string& output) {
-    auto map = static_cast<unsigned char*>(manager)+0x3E8;
+    auto map = static_cast<unsigned char*>(manager) + manager_layout().veto_map;
     void* data = nullptr; std::uint32_t* heap_bits = nullptr;
     std::int32_t number = 0, capacity = 0, free_number = 0, number_bits = 0;
     if (!read_memory(map,data) || !read_memory(map+8,number) || !read_memory(map+12,capacity)
@@ -618,37 +630,36 @@ bool inspect_vetoes(void* manager, std::string& output) {
 }
 
 struct EligibilityApi {
-    bool (__fastcall* can_save)(void*) = nullptr;
+    unsigned char* gate = nullptr;
     void* (__fastcall* interface_class)() = nullptr;
     bool (__fastcall* implements)(void*,void*) = nullptr;
     bool (__fastcall* execute)(void*) = nullptr;
+    bool veto_mode_argument = false;
+
+    explicit operator bool() const { return gate != nullptr; }
+
+    bool can_save(void* manager) const {
+        if (veto_mode_argument) {
+            // The ordinary save path on Steam 304629 includes the additional veto check.
+            return reinterpret_cast<bool (__fastcall*)(void*,bool)>(gate)(manager,true);
+        }
+        return reinterpret_cast<bool (__fastcall*)(void*)>(gate)(manager);
+    }
 };
 
 EligibilityApi eligibility_api(unsigned char* base) {
-    if(!active_profile || !active_profile->reference_eligibility)return {};
+    if (!active_profile || !active_profile->eligibility) return {};
+    const auto& windows = *active_profile->eligibility;
     pbz_compat::Image image;std::string compatibility_reason;
-    if(!pbz_compat::image_headers(reinterpret_cast<std::uintptr_t>(base),read_native_image,image)
-        || !pbz_compat::verify(image,pbz_compat_profile::eligibility,std::size(pbz_compat_profile::eligibility),
-            nullptr,0,read_native_image,query_native_image,compatibility_reason))return {};
-    constexpr unsigned char gate[32] = {0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x48,0x89,0x7C,0x24,0x18,0x4C,
-        0x89,0x64,0x24,0x20,0x55,0x41,0x56,0x41,0x57,0x48,0x8D,0x6C,0x24,0xB9,0x48,0x81};
-    constexpr unsigned char execute[32] = {0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0x15,0x73,0x1C,0xAC,0x07,0x48,0x8B,0xD9,
-        0xC6,0x44,0x24,0x38,0x00,0xE8,0x26,0x57,0x06,0xFB,0x48,0x85,0xC0,0x74,0x23,0x48};
-    constexpr unsigned char getter[32] = {0x4C,0x8B,0xDC,0x48,0x83,0xEC,0x78,0x48,0x8B,0x05,0xFA,0x30,0xAC,0x07,0x48,0x85,
-        0xC0,0x0F,0x85,0x92,0x00,0x00,0x00,0x48,0x8D,0x05,0xB2,0x1A,0xC9,0xFA,0x49,0x89};
-    constexpr unsigned char implements[32] = {0x48,0x89,0x5C,0x24,0x08,0x57,0x48,0x83,0xEC,0x20,0x48,0x8B,0xFA,0x48,0x8B,0xD9,
-        0x48,0x85,0xD2,0x74,0x63,0xF7,0x82,0x24,0x01,0x00,0x00,0x00,0x40,0x00,0x00,0x74};
-    struct Check { std::uint32_t rva; const unsigned char* bytes; };
-    const Check checks[] = {{0x06B5D750,gate},{0x065C9E60,execute},{0x065C8910,getter},{0x0153C140,implements}};
-    for (const auto& check : checks) {
-        unsigned char current[32]{};
-        if (!pbz_barrier::read_bytes(base+check.rva,current,sizeof(current))
-            || std::memcmp(current,check.bytes,sizeof(current)) != 0) return {};
-    }
-    return {reinterpret_cast<bool (__fastcall*)(void*)>(base+0x06B5D750),
-        reinterpret_cast<void* (__fastcall*)()>(base+0x065C8910),
-        reinterpret_cast<bool (__fastcall*)(void*,void*)>(base+0x0153C140),
-        reinterpret_cast<bool (__fastcall*)(void*)>(base+0x065C9E60)};
+    if (!pbz_compat::image_headers(reinterpret_cast<std::uintptr_t>(base),read_native_image,image)
+        || !pbz_compat::verify(image,windows,std::size(windows),nullptr,0,
+            read_native_image,query_native_image,compatibility_reason)) return {};
+    const auto& [gate, execute, interface_class, implements] = windows;
+    return {base + gate.rva,
+        reinterpret_cast<void* (__fastcall*)()>(base + interface_class.rva),
+        reinterpret_cast<bool (__fastcall*)(void*,void*)>(base + implements.rva),
+        reinterpret_cast<bool (__fastcall*)(void*)>(base + execute.rva),
+        active_profile->eligibility_veto_mode_argument};
 }
 
 bool inspect_registry(void* manager, std::string& output, const EligibilityApi* eligibility = nullptr) {
@@ -737,27 +748,28 @@ std::string inspect_manager(void* manager, unsigned char* base, bool include_eli
     inspect_field<unsigned char>(manager,0x3A0,"summaryReady",output);
     inspect_field<unsigned char>(manager,0x3A1,"nightmareCycleFlag",output);
     inspect_field<unsigned char>(manager,0x3A2,"endingReturnFlag",output);
-    inspect_field<std::uint32_t>(manager,0x3D0,"rawU32_3D0",output);
-    inspect_field<std::uint32_t>(manager,0x3D4,"callbackNesting",output);
-    inspect_field<unsigned char>(manager,0x438,"retryFlag",output);
-    inspect_field<unsigned char>(manager,0x450,"pendingSave",output);
-    inspect_field<std::int32_t>(manager,0x518,"pendingCallbacks",output);
-    inspect_field<unsigned char>(manager,0x558,"dispatchFlag",output);
-    inspect_field<std::int32_t>(manager,0x568,"inFlightCallbacks",output);
-    inspect_field<unsigned char>(manager,0x591,"forceFlag",output);
-    inspect_field<unsigned char>(manager,0x592,"inFlightSemantic",output);
-    inspect_field<std::uint64_t>(manager,0x650,"suspensionRaw",output);
-    inspect_field<std::uint32_t>(manager,0x658,"suspensionKindRaw",output);
+    const auto& layout = profile.manager;
+    inspect_field<std::uint32_t>(manager,layout.raw_state,"rawU32_3D0",output);
+    inspect_field<std::uint32_t>(manager,layout.callback_nesting,"callbackNesting",output);
+    inspect_field<unsigned char>(manager,layout.retry_flag,"retryFlag",output);
+    inspect_field<unsigned char>(manager,layout.pending_save,"pendingSave",output);
+    inspect_field<std::int32_t>(manager,layout.pending_callbacks + 8,"pendingCallbacks",output);
+    inspect_field<unsigned char>(manager,layout.dispatch_flag,"dispatchFlag",output);
+    inspect_field<std::int32_t>(manager,layout.in_flight_callbacks + 8,"inFlightCallbacks",output);
+    inspect_field<unsigned char>(manager,layout.force_flag,"forceFlag",output);
+    inspect_field<unsigned char>(manager,layout.in_flight_semantic,"inFlightSemantic",output);
+    inspect_field<std::uint64_t>(manager,layout.retry_deadline,"suspensionRaw",output);
+    inspect_field<std::uint32_t>(manager,layout.retry_count,"suspensionKindRaw",output);
     std::string veto_output;
     output += inspect_vetoes(manager,veto_output) ? ";vetoRead=1" + veto_output : ";vetoRead=0";
     std::string registry_output;
     const auto eligibility = include_eligibility ? eligibility_api(base) : EligibilityApi{};
     output += std::string(";eligibilityRequested=") + (include_eligibility ? "1" : "0")
-        + ";eligibilityProbe=" + (eligibility.can_save ? "1" : "0");
-    if (eligibility.can_save) output += std::string(";nativeCanSave=") + (eligibility.can_save(manager) ? "1" : "0");
+        + ";eligibilityProbe=" + (eligibility ? "1" : "0");
+    if (eligibility) output += std::string(";nativeCanSave=") + (eligibility.can_save(manager) ? "1" : "0");
     unsigned char shutdown = 1;
     read_memory(static_cast<unsigned char*>(manager)+0x27A,shutdown);
-    output += inspect_registry(manager,registry_output,eligibility.can_save && !shutdown ? &eligibility : nullptr)
+    output += inspect_registry(manager,registry_output,eligibility && !shutdown ? &eligibility : nullptr)
         ? ";savableRead=1" + registry_output : ";savableRead=0";
     const auto provider=active_profile ? pbz_bindings::admitted_provider(profile,verified_native_identity.size)
         : pbz_provider::default_layout;

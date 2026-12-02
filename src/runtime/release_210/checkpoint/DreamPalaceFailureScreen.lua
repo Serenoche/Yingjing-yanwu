@@ -38,7 +38,7 @@ local function widget(kind, outer)
 end
 
 local function loadTitle(controller)
-    local source = debug.getinfo(1, "S").source
+    local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
     local directory = assert(source:match("^@(.*)[/\\\\][^/\\\\]+$"), "沉梦贴图目录不可用")
     local renderer = checked(StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"), "贴图导入接口不可用")
     return checked(renderer:ImportFileAsTexture2D(controller, directory .. "/" .. TITLE_FILE), "沉梦贴图不可用")

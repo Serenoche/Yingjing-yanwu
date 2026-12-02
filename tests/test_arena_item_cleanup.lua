@@ -250,4 +250,113 @@ local afterExit = place(chest, newWorld, "AfterExit")
 post(afterExit)
 assert(not afterExit.bHidden and afterExit.collision)
 
-print("PASS 52 scenes, load and streaming suppression, previous-world exclusion, preserved bell/geometry and deferred destruction")
+local arenaScene = setmetatable({ runtimeModule = "XiguBossArena" }, { __index = loadScene })
+events.arm(nil, "blocked", arenaScene.checkpointBell, arenaScene)
+events.onMapPre()
+assert(events.arrive(newWorld))
+local npcBase = class("PBZNPCCharacter")
+local function combatPawn(className, id)
+    local kind = class(className)
+    kind.IsChildOf = function(_, parent) return parent.name == "/Script/Engine.Pawn" end
+    kind.GetSuperStruct = function() return npcBase end
+    local actor = place(kind, newWorld, id)
+    actor.IsPlayerControlled = function() return false end
+    actor.cacheCleared = true
+    return actor
+end
+local clone = combatPawn("BP_Monster_Hun_Summon_Double_C", "BP_Monster_Hun_Summon_Double_C_123")
+clone.refuseDestroy = true
+pre(clone)
+post(clone)
+local localPlayer = combatPawn("BP_RenewalPlayer_C", "ArenaPlayer")
+localPlayer.IsPlayerControlled = function() return true end
+assert(events.flushArenaPawns(newWorld, localPlayer))
+assert(not clone.bHidden and clone.collision and clone.ticking and clone.destroyCalls == 0)
+
+-- The engine's spawn provenance must suffice when the ability hook is absent.
+for _, className in ipairs({
+    "BP_Monster_EMei_Sword_DouLi_Summon_C", "BP_Monster_HuaShan_Normal_White_Summon_C",
+    "BP_Monster_HuaShan_Normal_Blue_Summon_C", "BP_Monster_HuaShan_TwinSword_Summon_C",
+    "BP_Monster_HuoTongRen_Fist_Summon_C", "BP_Monster_HuoJinRen_Fist_Summon_C",
+    "BP_Monster_HuoJinRen_JiuHuanDao_Summon_C", "BP_Monster_HuoJinRen_TongGun_Summon_C",
+    "BP_Monster_MaleDoll_QiangDun_Summon_C", "BP_Monster_FemaleDoll_Sword_Summon_C",
+    "BP_Monster_FemaleDoll_Golden_Summon_C", "BP_Monster_Dog_Summon_C",
+    "BP_Monster_FlameDog_Summon_C", "BP_Monster_GoldenDog_Summon_C",
+}) do
+    local summon = combatPawn(className, className .. "_123")
+    summon.Instigator = localPlayer
+    pre(summon)
+    assert(not summon.bHidden and summon.collision and summon.ticking, className)
+    post(summon)
+    assert(events.flushArenaPawns(newWorld, localPlayer))
+    assert(events.ownsArenaPawn(summon) and summon.destroyCalls == 0, className)
+end
+
+local originalNpc = combatPawn("BP_NPC_ArenaFixture_C", "OriginalNpc")
+local sameClass = "BP_Monster_EMei_Sword_DouLi_Summon_C"
+local enemySummon = combatPawn(sameClass, sameClass .. "_456")
+enemySummon.Instigator = originalNpc
+local foreignPlayer = place(actorClass, otherWorld)
+foreignPlayer.IsPlayerControlled = localPlayer.IsPlayerControlled
+local foreignSummon = combatPawn(sameClass, sameClass .. "_789")
+foreignSummon.Instigator = foreignPlayer
+for _, actor in ipairs({originalNpc, enemySummon, foreignSummon}) do
+    post(actor)
+    assert(actor.bHidden and not actor.collision and not actor.ticking)
+end
+assert(events.flushArenaPawns(newWorld, localPlayer))
+assert(originalNpc.destroyed and enemySummon.destroyed and foreignSummon.destroyed)
+
+-- A deferred native summon is retained by its ability even without Instigator.
+local preFinish
+local preFinishPath = "/SGameAI/Core/AIScript/GA_SummonPassive.GA_SummonPassive_C:OnSummonSpawnPreFinish"
+local stockFind = StaticFindObject
+local native = {
+    [preFinishPath] = object({ HasAnyFlags = function() return false end }),
+    ["/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary"] = object({ GetGameCycle = function() return 6 end }),
+    ["/Game/RenewalContent/Prototypes/Character/BP_RenewalNPC.BP_RenewalNPC_C"] = npcBase,
+}
+function StaticFindObject(path) return native[path] or stockFind(path) end
+function RegisterHook(path, callback)
+    assert(path == preFinishPath and not preFinish)
+    preFinish = callback
+    return 1, 2
+end
+function FName(value) return value end
+require("SceneArena").runtimeWorld = function(actor) return actor and actor.world end
+localPlayer.AbilitySystemComponent = object({ GetGameplayTagCount = function() return 1 end })
+local access = require("ArenaSummonAccess").new(localPlayer, newWorld:GetAddress(), function() return true end)
+access:update(localPlayer)
+assert(preFinish)
+
+local function spawnWithAbility(className, owner)
+    local abilityClass = class(className)
+    abilityClass.GetFName = function() return { ToString = function() return className end } end
+    local ability = object({
+        GetClass = function() return abilityClass end,
+        HasAnyFlags = function() return false end,
+        GetAvatarActorFromActorInfo = function() return owner end,
+    })
+    local summon = combatPawn(sameClass, sameClass .. "_Ability")
+    summon.Level = 20
+    summon.IsA = function(_, wanted) return wanted == npcBase end
+    preFinish({ get = function() return ability end }, { get = function() return summon end })
+    return summon
+end
+
+for _, weapon in ipairs({"KuYeSiZhuChuan", "CaoOuSiXian", "JianKeZhaoJiLing", "XueSeLingDang"}) do
+    for _, variant in ipairs({"_", "_Evolution_"}) do
+        local ability = "GA_" .. weapon .. variant .. "Summon_Passive_C"
+        local summon = spawnWithAbility(ability, localPlayer)
+        assert(events.ownsArenaPawn(summon) and summon.Level == 170, ability)
+        pre(summon)
+        post(summon)
+        assert(not summon.bHidden and summon.collision and summon.ticking, ability)
+    end
+end
+assert(not events.ownsArenaPawn(spawnWithAbility("GA_SummonPassive_Hun_C", localPlayer)))
+assert(not events.ownsArenaPawn(spawnWithAbility("GA_XueSeLingDang_Evolution_Summon_Passive_C", foreignPlayer)))
+access:close()
+events.reset()
+
+print("PASS 52 scenes, story-pawn cleanup, native player summons, and foreign/enemy summon rejection")

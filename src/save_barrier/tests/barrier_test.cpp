@@ -59,6 +59,9 @@ std::vector<std::wstring> removed_keys;
 struct FakeSavable { unsigned char prefix[0x10]{}; void* object_class = nullptr; bool permitted = false; };
 int fake_interface_class = 0, fake_eligible_class = 0, fake_other_class = 0, eligibility_calls = 0;
 bool __fastcall fake_can_save(void*) { return false; }
+bool __fastcall fake_can_save_with_veto_mode(void* manager, bool check_additional_veto) {
+    return manager != nullptr && check_additional_veto;
+}
 void* __fastcall fake_interface() { return &fake_interface_class; }
 bool __fastcall fake_implements(void* klass, void* interface_class) {
     return klass == &fake_eligible_class && interface_class == &fake_interface_class;
@@ -493,7 +496,15 @@ int main() {
         std::memcpy(registry_data.data()+i*0x18+8,&registry_objects[i],8);
     }
     const auto registry_before=registry_data;
-    const EligibilityApi mock_eligibility{fake_can_save,fake_interface,fake_implements,fake_execute};
+    const EligibilityApi mock_eligibility{reinterpret_cast<unsigned char*>(fake_can_save),
+        fake_interface,fake_implements,fake_execute,pbz_bindings::reference.eligibility_veto_mode_argument};
+    check(mock_eligibility && !mock_eligibility.can_save(diagnostic_manager),
+        "reference eligibility uses the original one-argument gate");
+    const EligibilityApi updated_eligibility{reinterpret_cast<unsigned char*>(fake_can_save_with_veto_mode),
+        fake_interface,fake_implements,fake_execute,pbz_bindings::steam_304629.eligibility_veto_mode_argument};
+    check(pbz_bindings::steam_304629.eligibility && pbz_bindings::steam_304629.eligibility_veto_mode_argument
+        && updated_eligibility && updated_eligibility.can_save(diagnostic_manager),
+        "Steam 304629 eligibility passes the ordinary save veto mode");
     std::string eligibility_report;
     check(inspect_registry(diagnostic_manager,eligibility_report,&mock_eligibility)
         && eligibility_report.find("savableChecked=2") != std::string::npos
@@ -502,6 +513,78 @@ int main() {
         "eligibility diagnostics identify the exact registered object returning false");
     check(eligibility_calls==2 && registry_before==registry_data && !blocked_object.permitted && allowed_object.permitted,
         "eligibility query skips non-interface objects and changes no saved actor or registry data");
+
+    alignas(8) unsigned char updated_manager[0x680]{};
+    std::memcpy(updated_manager, &vtable_pointer, sizeof(vtable_pointer));
+    updated_manager[0x3A0] = 1;
+    updated_manager[0x450] = 1;
+    updated_manager[0x558] = 29;
+    updated_manager[0x591] = 179;
+    updated_manager[0x592] = 44;
+    check(!manager_ready(updated_manager, reason, busy, true) && busy,
+        "old manager layout reproduces the observed false busy result on Steam 304629");
+
+    active_profile = &pbz_bindings::steam_304629;
+    check(manager_ready(updated_manager, reason, busy, true) && !busy,
+        "Steam 304629 checks the real queue fields instead of reading unrelated legacy offsets");
+    const BusyCase updated_busy_cases[] = {
+        {0x470,1,1}, {0x578,1,1}, {0x5B2,1,1}, {0x538,4,1}, {0x588,4,1},
+        {0x670,8,live_deadline}, {0x678,4,1},
+    };
+    std::memcpy(updated_manager + 0x53C, &one, 4);
+    std::memcpy(updated_manager + 0x58C, &one, 4);
+    for (const auto& test : updated_busy_cases) {
+        std::memcpy(updated_manager + test.offset, &test.value, test.width);
+        check(!manager_ready(updated_manager, reason, busy, true) && busy,
+            "Steam 304629 retains the busy guard for a genuine queue, callback or retry condition");
+        std::memset(updated_manager + test.offset, 0, test.width);
+    }
+    std::memcpy(updated_manager + 0x408, veto_map, 0x38);
+    std::string updated_veto_report;
+    check(inspect_vetoes(updated_manager, updated_veto_report)
+        && updated_veto_report.find("vetoReason2=1") != std::string::npos,
+        "Steam 304629 diagnostics read the relocated save-veto map");
+
+    auto updated_owner = make_fake();
+    static_cast<FakeJson*>(updated_owner.object)->fields["formal"] = {7,8,9};
+    std::memcpy(updated_manager + 0xD8, &updated_owner, sizeof(updated_owner));
+    unsigned char updated_before[sizeof(updated_manager)];
+    std::memcpy(updated_before, updated_manager, sizeof(updated_before));
+    check(run_operation(Operation::arm, updated_manager) == "armed\n" && armed,
+        "actual Arm admits a quiescent Steam 304629 manager with the observed legacy-offset bytes");
+    updated_manager[0x578] = 1;
+    unsigned char updated_result = 255;
+    json_failure(updated_manager, &updated_result, nullptr, nullptr);
+    check(updated_result == 1 && updated_manager[0x578] == 0 && updated_manager[0x558] == 29,
+        "Steam 304629 JSON failure clears only the relocated dispatch flag");
+
+    updated_manager[0x458] = 1;
+    updated_manager[0x5B1] = 1;
+    std::memcpy(updated_manager + 0x670, &live_deadline, 8);
+    std::memcpy(updated_manager + 0x678, &one, 4);
+    updated_manager[0x470] = 1;
+    check(run_operation(Operation::prepare, updated_manager) == "busy\n" && armed && !prepared,
+        "actual Prepare preserves the active protection while Steam 304629 has pending saves");
+    updated_manager[0x470] = 0;
+    check(run_operation(Operation::prepare, updated_manager) == "prepared\n" && prepared && master_restored,
+        "actual Prepare restores the original master using the Steam 304629 queue layout");
+    check(run_operation(Operation::disarm, updated_manager) == "idle\n" && !armed,
+        "actual Disarm completes with the Steam 304629 layout");
+    check(std::memcmp(updated_before, updated_manager, sizeof(updated_before)) == 0
+        && confirm_entries_unchanged(cycle_entries) && live_json == 1,
+        "Steam 304629 Disarm restores retry state and preserves all unrelated bytes and the original master");
+    clone_engine.drop(updated_owner);
+    DeleteFileW((module_path() + L".request").c_str());
+    DeleteFileW((module_path() + L".status").c_str());
+
+    auto boundary_manager = static_cast<unsigned char*>(VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    check(boundary_manager != nullptr, "allocate a single readable page for manager extent validation");
+    auto old_extent = boundary_manager + 4096 - 0x660;
+    std::memcpy(old_extent, &vtable_pointer, sizeof(vtable_pointer));
+    check(!manager_memory_valid(old_extent, reason), "Steam 304629 rejects a region that fits only the old manager layout");
+    active_profile = nullptr;
+    check(manager_memory_valid(old_extent, reason), "the same region still fits the reference manager layout");
+    VirtualFree(boundary_manager, 0, MEM_RELEASE);
     VirtualFree(fake_image,0,MEM_RELEASE);
     VirtualFree(memory, 0, MEM_RELEASE);
     // Relay is deliberately retained by the production allocation policy.

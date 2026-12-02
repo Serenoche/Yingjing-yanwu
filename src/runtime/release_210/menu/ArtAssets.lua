@@ -1,7 +1,7 @@
 -- Native textures for the confirmed full-screen design. No save or gameplay writes.
 local Data = require("NativeUiAssetsData")
 local Art = {}
-local source = debug.getinfo(1, "S").source
+local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
 local directory = source:sub(1, 1) == "@" and source:sub(2):match("^(.*)[/\\][^/\\]+$")
 local root = directory and (directory .. "/" .. Data.assetDirectory)
 local cache, failures, recent, sequence = {}, {}, {}, 0

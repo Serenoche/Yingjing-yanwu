@@ -5,6 +5,8 @@ function Identity.same(left, right)
     if type(left) ~= "string" or type(right) ~= "string" then return false end
     if compare == nil then
         local source = debug.getinfo(1, "S").source
+        local runtimePath = package.loaded.PBZRuntimePath
+        if runtimePath then source = runtimePath.source(source) end
         local directory = source:sub(1, 1) == "@" and source:sub(2):match("^(.*)[/\\][^/\\]+$")
         compare = directory and package.loadlib(directory .. "/PBZPathIdentity.dll", "PBZSamePath") or false
     end

@@ -16,6 +16,7 @@ BOSS_FIXES = {"BloodyPalaceMechanics.lua", "Challenge.lua", "ChallengeMenu.lua",
               "LengTuArena.lua", "LionArena.lua", "SceneArena.lua", "main.lua"}
 FOREST_MODULES = ("BloodForestScenes.lua", "ForestSnakeMarkers.lua", "PhantomRoadFog.lua")
 sys.path.insert(0, str(ROOT / "tools"))
+import assemble_checkpoint_210
 import stage_checkpoint_210
 
 
@@ -25,6 +26,39 @@ def write_json(path, value):
 
 
 class Checkpoint210StageTests(unittest.TestCase):
+    def test_reference_checkpoint_inherits_and_validates_artwork(self):
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "reference"
+            overlay = Path(tmp) / "overlay"
+            artwork = stage_checkpoint_210.CHECKPOINT_ARTWORK
+            carried = (*artwork, "UiAssets/ink-background.png", "PBZPathIdentity.dll")
+            manifest = {}
+            for name in (*carried, "main.lua", "PBZDreamPressureNative.dll"):
+                relative = f"{SCRIPTS}/{name}"
+                content = name.encode("ascii")
+                path = source / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+                manifest[relative] = sha256(content).hexdigest()
+
+            assemble_checkpoint_210.copy_reference_checkpoint(source, overlay, manifest)
+            self.assertEqual(assemble_checkpoint_210.file_hashes(overlay), {
+                name: manifest[f"{SCRIPTS}/{name}"] for name in carried
+            })
+
+            filename = "DreamPalaceResultFade.png"
+            relative = f"{SCRIPTS}/{filename}"
+            incomplete = dict(manifest)
+            del incomplete[relative]
+            rejected = Path(tmp) / "rejected"
+            with self.assertRaisesRegex(ValueError, r"artwork missing from manifest: DreamPalaceResultFade\.png"):
+                assemble_checkpoint_210.copy_reference_checkpoint(source, rejected, incomplete)
+            self.assertFalse(rejected.exists())
+
+            (source / relative).write_bytes(b"corrupt artwork")
+            with self.assertRaisesRegex(ValueError, r"does not match its manifest: DreamPalaceResultFade\.png"):
+                assemble_checkpoint_210.copy_reference_checkpoint(source, rejected, manifest)
+
     def test_release_stages_only_the_native_checkpoint_runtime(self):
         slots = {f"PBZArenaStockMap{number:02d}": {} for number in range(1, 6)}
         slots["PBZArenaStockMap03"] = {
@@ -73,12 +107,16 @@ class Checkpoint210StageTests(unittest.TestCase):
             self.assertEqual(report["reserved"], 8)
             scripts = output / "Scripts"
             self.assertEqual({path.name for path in scripts.glob("*.lua")}, checkpoint.keys())
+            self.assertFalse((scripts / "LionOverheat.lua").exists())
             for name, entry in checkpoint.items():
                 with self.subTest(module=name):
                     self.assertEqual(sha256((scripts / name).read_bytes()).hexdigest(), entry["sha256"])
             self.assertTrue((output / "CheckpointPayload.ps1").is_file())
             script = (output / "CheckpointPayload.ps1").read_text(encoding="utf-8-sig")
             self.assertIn("$data.playableSlotCount -ne 52 -or $data.reservedSlotCount -ne 8", script)
+            self.assertIn("'PBZRuntimePath.lua'", script)
+            legacy_installer = stage_checkpoint_210.installer_check(include_ascii_junction=False).decode("utf-8-sig")
+            self.assertNotIn("'PBZRuntimePath.lua'", legacy_installer)
             for name in (FOREST_MODULES + ("LuJiaCunScenes.lua",) + stage_checkpoint_210.PANGZHEN_MODULES
                          + stage_checkpoint_210.MEIGUHU_MODULES + stage_checkpoint_210.XIMENG_MODULES
                          + stage_checkpoint_210.DUANHUN_MODULES + stage_checkpoint_210.ZHENGDAODAYING_MODULES
@@ -164,3 +202,5 @@ class Checkpoint210StageTests(unittest.TestCase):
             for name in stage_checkpoint_210.MENU_BACKGROUNDS:
                 self.assertEqual((output / "Scripts/UiAssets" / name).read_bytes(), (backgrounds / name).read_bytes())
                 self.assertIn(f"'UiAssets/{name}'", script)
+            for name in stage_checkpoint_210.CHECKPOINT_ARTWORK:
+                self.assertIn(f"'{name}'", script)

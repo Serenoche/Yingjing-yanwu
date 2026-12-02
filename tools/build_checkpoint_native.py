@@ -1,4 +1,4 @@
-"""Compile the 2.1.0 dual-profile checkpoint component from repository source."""
+"""Compile the 2.1.0 checkpoint component from repository source."""
 
 from hashlib import sha256
 import json
@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src/save_barrier"
 SLOT_CAPACITY = 60
 PLAYABLE_SLOTS = 52
+PROBE = "PBZCheckpointProbe.exe"
 
 
 def unique_object(pairs):
@@ -47,7 +48,9 @@ def parser_window(source: Path, name: str) -> dict:
 
 
 def compile_native(stage: Path, presets: Path, compiler: str, env: dict, *, tests: bool = False) -> dict:
-    """Compile the checkpoint DLL and seal it with the preset and parser pins."""
+    """Compile the checkpoint components and record their hashes and parser pins."""
+    from build import compile_pressure
+
     preset_sha = read_preset_pin(presets)
     reference = parser_window(SOURCE / "checkpoint_parser_profiles.hpp", "StockCheckpointJsonParser")
     legacy = parser_window(SOURCE / "native_legacy_301524.hpp", "JsonObjectFromString")
@@ -65,8 +68,13 @@ def compile_native(stage: Path, presets: Path, compiler: str, env: dict, *, test
              "/I" + str(stage), "/I" + str(SOURCE), "/I" + str(ROOT / "src/save_tool")]
     subprocess.run([*flags, "/DPBZ_STOCK_CHECKPOINT", "/LD", str(SOURCE / "barrier.cpp"),
                     "/link", "/Brepro", f"/OUT:{dll}"], cwd=stage, env=env, check=True)
+    probe = stage / PROBE
+    subprocess.run([*flags, str(SOURCE / "checkpoint_probe.cpp"), "/link", "/Brepro", f"/OUT:{probe}"],
+                   cwd=stage, env=env, check=True)
+    pressure = compile_pressure(stage, compiler, env)
     if tests:
-        for name, arguments in (("stock_preset_import_test", []),
+        for name, arguments in (("barrier_test", []), ("native_compat_test", []), ("provider_dynamic_layout_test", []),
+                                ("legacy_clone_test", []), ("stock_preset_import_test", []),
                                 ("stock_checkpoint_bundle_test", [str(presets.resolve()), preset_sha])):
             executable = stage / f"{name}.exe"
             subprocess.run([*flags, str(SOURCE / "tests" / f"{name}.cpp"), "/link", "/Brepro",
@@ -77,6 +85,8 @@ def compile_native(stage: Path, presets: Path, compiler: str, env: dict, *, test
     if read_preset_pin(presets) != preset_sha:
         raise ValueError("Checkpoint presets changed during the native build")
     report = {"dllSha256": sha256(dll.read_bytes()).hexdigest(), "presetSha256": preset_sha,
-              "referenceParser": reference, "legacySteamParser": legacy}
+              "referenceParser": reference, "legacySteamParser": legacy,
+              "pressureSha256": sha256(pressure.read_bytes()).hexdigest(),
+              "steamCompatibilityProbeSha256": sha256(probe.read_bytes()).hexdigest()}
     metadata.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     return report

@@ -836,7 +836,7 @@
         }
       ],
       "phaseSpawnClearance": 1200,
-      "retiredBell": "MelodiousBell_UAID_74563C6BC2BDA7FC02_1963947543",
+      "retiredBellId": "Bell_SXC_02_04",
       "reviveClearance": 1700,
       "roadFogs": [
         {

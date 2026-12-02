@@ -67,6 +67,46 @@ int main() {
     const unsigned char abc[]={'a','b','c'};
     check(sha256(abc,3)=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","CNG digest matches the independent SHA256 known vector");
     {
+        constexpr std::uintptr_t base=0x180000000ULL;
+        constexpr std::size_t table=0x188;
+        constexpr std::size_t last_entry=table+15*sizeof(IMAGE_SECTION_HEADER);
+        std::array<unsigned char,0x400> bytes{};
+        IMAGE_DOS_HEADER dos{};dos.e_magic=IMAGE_DOS_SIGNATURE;dos.e_lfanew=128;
+        IMAGE_NT_HEADERS64 nt{};nt.Signature=IMAGE_NT_SIGNATURE;nt.FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
+        nt.FileHeader.NumberOfSections=16;nt.FileHeader.SizeOfOptionalHeader=sizeof(IMAGE_OPTIONAL_HEADER64);
+        nt.OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR64_MAGIC;nt.OptionalHeader.NumberOfRvaAndSizes=16;
+        nt.OptionalHeader.SizeOfHeaders=0x400;nt.OptionalHeader.SizeOfImage=0x1e0bc000;
+        std::memcpy(bytes.data(),&dos,sizeof(dos));std::memcpy(bytes.data()+128,&nt,sizeof(nt));
+        for(unsigned int i=0;i<15;++i) {
+            IMAGE_SECTION_HEADER section{};section.VirtualAddress=0x1000*(i+1);section.Misc.VirtualSize=0x1000;
+            section.SizeOfRawData=0x200;section.Characteristics=IMAGE_SCN_MEM_READ|IMAGE_SCN_MEM_EXECUTE;
+            std::memcpy(bytes.data()+table+i*sizeof(section),&section,sizeof(section));
+        }
+        IMAGE_SECTION_HEADER tail{};
+        tail.VirtualAddress=0x1e0bb000;tail.Misc.VirtualSize=0x1000;tail.SizeOfRawData=0x1000;
+        std::memcpy(bytes.data()+last_entry,&tail,pbz_pe::range_fields);
+        std::size_t last_byte=0;
+        auto read=[&](std::uintptr_t address,void* output,std::size_t length){
+            if(address<base || address-base>bytes.size() || length>bytes.size()-(address-base))return false;
+            const auto offset=static_cast<std::size_t>(address-base);
+            last_byte=(std::max)(last_byte,offset+length);
+            std::memcpy(output,bytes.data()+offset,length);return true;
+        };
+        Image image;
+        check(image_headers(base,read,image) && image.sections.size()==16 && last_byte==0x3f8,
+            "section table ending eight bytes beyond declared headers uses only readable range fields");
+        check(section_accepts(image,0x1000,32,Kind::code) && !section_accepts(image,tail.VirtualAddress,32,Kind::code)
+            && !section_accepts(image,tail.VirtualAddress,32,Kind::mutable_data),"clipped section cannot authorize native code or provider spans");
+        tail.VirtualAddress=0x1000;
+        std::memcpy(bytes.data()+last_entry,&tail,pbz_pe::range_fields);
+        check(!image_headers(base,read,image),"clipped section still refuses an overlapping range");
+        tail.VirtualAddress=0x1e0bb000;
+        std::memcpy(bytes.data()+last_entry,&tail,pbz_pe::range_fields);
+        nt.OptionalHeader.SizeOfHeaders=0x3f7;
+        std::memcpy(bytes.data()+128,&nt,sizeof(nt));
+        check(!image_headers(base,read,image),"incomplete section range fields still refuse the header");
+    }
+    {
         Fixture f;check(f.verify(),"all mandatory code, vtable and mutable-provider spans pass together");
         const std::uint32_t stamp=987654321,size=0x6000;
         std::memcpy(f.bytes.data()+128+8,&stamp,4);std::memcpy(f.bytes.data()+128+24+56,&size,4);

@@ -501,10 +501,18 @@ local function detach(session)
     if valid(session.costPanel) then session.costPanel:SetVisibility(session.costVisibility) end
 end
 
+local function restoreBanyanVisibility(session)
+    if valid(session.banyanComponent) then
+        session.banyanComponent.bForceUnLockRongShuZhiXin = false
+    end
+    session.banyanComponent = nil
+end
+
 function AbilityChallenge.close()
     local session = current
     if not session then return end
     current = nil
+    restoreBanyanVisibility(session)
     if valid(session.widget) and session.widget:IsActivated() then session.widget:DeactivateWidget() end
     detach(session)
 end
@@ -547,7 +555,7 @@ local function attach(session, pawn)
     end
 end
 
-function AbilityChallenge.open(gameplay, pawn)
+function AbilityChallenge.open(gameplay, pawn, showBanyanBranches)
     if current then return same(pawn, current.pawn) end
     if isLao(pawn) then AbilityChallenge.setCycleSkills(pawn, 0) end
     local controller = gameplay:GetPlayerController(pawn, 0)
@@ -557,7 +565,8 @@ function AbilityChallenge.open(gameplay, pawn)
     local mapped, keyboard, gamepad = pcall(attackKeys, controller)
     if mapped then session.attackKeyboard, session.attackGamepad = keyboard, gamepad
     else print("[PBZTestArenaNative] Challenge ability attack mapping: " .. tostring(keyboard) .. "\n") end
-    for _, binding in ipairs(componentOf(pawn).OnActivateNode:GetBindings() or {}) do
+    local component = componentOf(pawn)
+    for _, binding in ipairs(component.OnActivateNode:GetBindings() or {}) do
         if valid(binding.Object) then
             session.beforeOpen[tostring(binding.Object:GetAddress()) .. ":" .. nameText(binding.FunctionName)] = true
         end
@@ -567,7 +576,8 @@ function AbilityChallenge.open(gameplay, pawn)
     local commonUI = required(COMMON_UI)
     local player = commonUI:GetLocalPlayerFromController(controller)
     assert(valid(player), "找不到挑战本地玩家")
-    if required(LIBRARY):GetGameCycle(pawn) == 0 then
+    local cycle = required(LIBRARY):GetGameCycle(pawn)
+    if cycle == 0 then
         -- A wholly inactive tree would otherwise arm the original forced tutorial.
         -- This runs only in the isolated challenge save, without an extra save request.
         local runtime = required(SUBSYSTEM_LIBRARY):GetWorldSubsystem(pawn, required(UI_RUNTIME))
@@ -577,9 +587,14 @@ function AbilityChallenge.open(gameplay, pawn)
             if runtime:HasTutorialTag(tutorial) then runtime:CompleteTutorialTag(tutorial) end
         end
     end
+    current = session
+    if showBanyanBranches and cycle == 0 and component.bForceUnLockRongShuZhiXin == false then
+        -- The stock widget reads this flag while building its branch nodes.
+        session.banyanComponent = component
+        component.bForceUnLockRongShuZhiXin = true
+    end
     session.widget = commonUI:PushContentToLayer_ForPlayer(player, { TagName = FName("UI.Layer.Menu") }, class)
     assert(valid(session.widget) and same(session.widget:GetOwningPlayer(), controller), "无法打开原版能力修行")
-    current = session
     AbilityChallenge.update(pawn)
     return true
 end
@@ -599,6 +614,10 @@ function AbilityChallenge.update(pawn)
             if os.time() - session.requestedAt < 4 then return true end
             AbilityChallenge.close()
             error("原版能力修行界面未完成初始化")
+        end
+        if session.banyanComponent then
+            restoreBanyanVisibility(session)
+            print("[PBZTestArenaNative] Practice cycle 0 ability menu initialized with banyan visibility override\n")
         end
         local ok, message = pcall(attach, session, pawn)
         if not ok then AbilityChallenge.close(); error(message, 0) end

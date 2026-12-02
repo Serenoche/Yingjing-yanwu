@@ -8,6 +8,7 @@ local DAY_MAP = "PBZ_WP_ZhuLinGuWu"
 local BELL_CLASS = "/Game/PBZContent/Blueprint/Item/BP_BrokenBell.BP_BrokenBell_C"
 local BELL_ID = "BrokenBell_TheEnd01"
 local NO_COLOR = { R = 0, G = 0, B = 0, A = 0 }
+local WORLD_STATIC = { 0 }
 local HIDE_INTERACT = { TagName = nil }
 local PENDING = 0x08023600
 local CONTROLLERS = { "BP_FlowActor_C", "BP_FlowActor_ChapterUI_C", "BP_AISpawner_C", "BP_NPCSpawner_C" }
@@ -221,7 +222,7 @@ local function trace(pawn, x, y, top, bottom)
     local hit = {}
     local ignored = valid(bell) and { bell } or {}
     local found = system:LineTraceSingleForObjects(pawn, { X = x, Y = y, Z = top }, { X = x, Y = y, Z = bottom },
-        { system:ConvertToObjectType(0) }, false, ignored, 0, hit, true, NO_COLOR, NO_COLOR, 0)
+        WORLD_STATIC, false, ignored, 0, hit, true, NO_COLOR, NO_COLOR, 0)
     if not found then return nil, "no WorldStatic physical hit" end
     return blockingFloor(hit)
 end
@@ -245,7 +246,7 @@ local function capsuleClear(pawn, at, radius, halfHeight)
     local hit = {}
     local endPoint = { X = at.X, Y = at.Y, Z = at.Z + 0.2 }
     local found = system:CapsuleTraceSingleForObjects(pawn, at, endPoint, radius, halfHeight,
-        { system:ConvertToObjectType(0) }, false, valid(bell) and { bell } or {}, 0, hit, true, NO_COLOR, NO_COLOR, 0)
+        WORLD_STATIC, false, valid(bell) and { bell } or {}, 0, hit, true, NO_COLOR, NO_COLOR, 0)
     if not found then return true end
     -- Even an overlapping decoration is conservatively unsuitable here: do
     -- not let its first hit hide a different blocking body in the same sweep.

@@ -16,13 +16,23 @@ function Get-PbzManagedMapNames {
     Get-PbzSettlementAudioNames
 }
 
-function Test-PbzArenaMapBase {
-    $manifest = Join-Path $runtimeRoot 'ArenaMaps.json'
-    if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
-    Assert-OrdinaryPath $manifest
-    $data = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+function Test-PbzArenaMapBase([string] $NativeProfile = 'reference-302256') {
+    if ($NativeProfile -ceq 'steam-304629') {
+        $indexHashes = @{
+            'global.utoc' = '686bf649280d9b90ddb5ed42dbddf321ffb287fae01910644db90c012e1c7a30'
+            'ProjectPBZ-Windows.utoc' = 'ea8597b2ac560a30bcf760593fdb8ce705ab796f76debb99d182587dc06516c4'
+        }
+    } elseif ($NativeProfile -cin @('reference-302256','legacy-301524')) {
+        $manifest = Join-Path $runtimeRoot 'ArenaMaps.json'
+        if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
+        Assert-OrdinaryPath $manifest
+        $data = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        $indexHashes = $data.referenceBase
+    } else {
+        return $false
+    }
     foreach ($name in @('global.utoc','ProjectPBZ-Windows.utoc')) {
-        $expected = $data.referenceBase.$name
+        $expected = $indexHashes.$name
         $path = Join-Path $installRoot ('ProjectPBZ/Content/Paks/' + $name)
         if ($expected -cnotmatch '^[a-f0-9]{64}$' -or !(Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
         Assert-OrdinaryPath $path

@@ -38,9 +38,18 @@ def read_json(path):
 
 RUNNER = r"""
 param([string]$ScriptDir,[string]$Game,[string]$Account,[string]$Action,[string]$Reports,[string]$ExpectedGame,[string]$UserSid,
-    [switch]$KeepExistingLoader)
+    [switch]$KeepExistingLoader,[switch]$ForbidRuntimeCompilation)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+if ($ForbidRuntimeCompilation) {
+    Import-Module Microsoft.PowerShell.Utility
+    function Add-Type {
+        [CmdletBinding(PositionalBinding=$false)]
+        param([string]$AssemblyName)
+        if ($AssemblyName) { return Microsoft.PowerShell.Utility\Add-Type -AssemblyName $AssemblyName }
+        throw 'The installer must not compile a type at runtime.'
+    }
+}
 . (Join-Path $ScriptDir 'PortablePaths.ps1')
 . (Join-Path $ScriptDir 'PBZInstallHealth.ps1')
 . (Join-Path $ScriptDir 'Export-PbzDiagnostics.ps1')
@@ -104,7 +113,8 @@ class InstallerP0Tests(unittest.TestCase):
                      "return [bool](Get-Process -Name 'PBZ','ProjectPBZ-Win64-Shipping' -ErrorAction SilentlyContinue)",
                      "return $false")
         build = self.scripts / "Tools/Build.json"
-        self.rewrite(build, REFERENCE, fixture_hash)
+        if build.is_file():
+            self.rewrite(build, REFERENCE, fixture_hash)
         self.save = self.install / f"ProjectPBZ/Saved/SaveGames/Steam/{ACCOUNT}/PBZSaveGame.sav"
         self.save.parent.mkdir(parents=True)
         self.save.write_bytes(b"Original campaign save. The four-map path must not change this.")
@@ -124,7 +134,7 @@ class InstallerP0Tests(unittest.TestCase):
         path.write_text(text.replace(old, new, 1), encoding="utf-8-sig", newline="\n")
 
     def operation(self, action, *, reports=False, code=None, account=ACCOUNT, interrupted=False,
-                  expected_game=None, keep_loader=False, user_sid=None):
+                  expected_game=None, keep_loader=False, user_sid=None, forbid_runtime_compilation=False):
         arguments = [SHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                      str(self.runner), "-ScriptDir", str(self.scripts), "-Game", str(self.game),
                      "-Account", account, "-Action", action]
@@ -136,6 +146,8 @@ class InstallerP0Tests(unittest.TestCase):
             arguments += ["-UserSid", user_sid]
         if keep_loader:
             arguments += ["-KeepExistingLoader"]
+        if forbid_runtime_compilation:
+            arguments += ["-ForbidRuntimeCompilation"]
         result = subprocess.run(arguments, capture_output=True, timeout=150)
         if interrupted:
             self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -248,6 +260,24 @@ class InstallerP0Tests(unittest.TestCase):
             self.assertNotIn(ACCOUNT.encode(), content)
             self.assertNotIn(self.root.name.encode(), content)
             return json.loads(content)
+
+    def test_preflight_uses_packaged_permission_probe_without_runtime_compilation(self):
+        self.shared_loader()
+        snapshot = walk_files(self.install)
+        plan = self.operation("Preflight", forbid_runtime_compilation=True)["result"]
+        self.assertEqual(plan["state"], "ready")
+        self.assertTrue(plan["reuseLoader"])
+        self.assertEqual(walk_files(self.install), snapshot)
+
+        probe = self.scripts / "PBZFileAccessProbe.dll"
+        probe.unlink()
+        failure = self.operation("Preflight", code="CHECK_FAILED", reports=True,
+                                 forbid_runtime_compilation=True)
+        issue = self.report(failure)["installIssue"]
+        self.assertEqual(issue["accessCheck"], "probe_load")
+        self.assertTrue(issue["exceptionType"])
+        self.assertRegex(issue["hResult"], r"^0x[0-9A-Fa-f]{8}$")
+        self.assertEqual(walk_files(self.install), snapshot)
 
     def test_1118_missing_shared_runtime_repair_and_cleanup(self):
         other = self.shared_loader()

@@ -224,7 +224,7 @@ local function rankTexture(context, rank)
     local filename = RANK_IMAGES[rank]
     if not filename then return end
     local ok, texture = pcall(function()
-        local directory = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]+$"), "结算贴图目录不可用")
+        local directory = assert(require("PBZRuntimePath").source(debug.getinfo(1, "S").source):match("^@(.*)[/\\][^/\\]+$"), "结算贴图目录不可用")
         local renderer = StaticFindObject(RENDERING)
         assert(valid(renderer), "结算贴图导入接口不可用")
         local image = renderer:ImportFileAsTexture2D(context, directory .. "/" .. filename)

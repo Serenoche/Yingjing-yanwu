@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "2.1.0",
+  "version": "2.1.4",
   "profile": "windows-x64-checkpoint-source",
   "baseVersion": "2.0.3",
   "runtimeManifest": "src/runtime/release_210/Manifest.json",

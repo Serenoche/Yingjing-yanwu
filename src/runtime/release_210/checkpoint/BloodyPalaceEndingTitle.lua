@@ -20,7 +20,7 @@ local function report(message)
 end
 
 local function loadTexture(context)
-    local source = debug.getinfo(1, "S").source
+    local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
     local directory = assert(source:match("^@(.*)[/\\][^/\\]+$"), "血宫结算贴图目录不可用")
     local renderer = checked(StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"), "缺少贴图导入接口")
     local texture = checked(renderer:ImportFileAsTexture2D(context, directory .. "/" .. FILE), "血宫结算贴图不可用")

@@ -87,9 +87,11 @@ local function check(spec)
     }, { __index = _G })
 
     local pressure = assert(loadfile(script, "t", globals))()
+    pressure.configure({platform = "steam", gameSha256 = string.rep("0", 64)})
+    assert(not pressure.available(), "unknown Steam executable enabled pressure")
     pressure.configure({
         platform = "steam",
-        gameSha256 = "4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423",
+        gameSha256 = spec.gameHash or "4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423",
     })
     assert(pressure.available(), "mock pressure backend unavailable")
     local ok, result = pcall(pressure.new, pawn, targets, 90, 1)
@@ -112,6 +114,8 @@ check({ label = "rebind a shared session", tokens = { -5, 301 },
 check({ label = "reuse an already bindable session", tokens = { 301 }, trace = "bind:90,release:301" })
 check({ label = "start a fresh session", targets = { target(90, false) }, tokens = { 301 },
     trace = "begin:90,bind:90,release:301" })
+check({ label = "Steam 304629 can use native pressure", tokens = { 301 }, trace = "bind:90,release:301",
+    gameHash = "044f0c0436ea59b09c542a06cf7efda6d79513c6694e8718c5dfff57745d4bf7" })
 check({ label = "rebind only once after a second rejection", tokens = { -5, -5 },
     trace = "bind:90,fname,end:90,begin:90,bind:90", failure = "原版压力配置未为此单位分配独立实例" })
 

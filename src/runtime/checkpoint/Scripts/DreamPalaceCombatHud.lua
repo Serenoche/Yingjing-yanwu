@@ -5,7 +5,7 @@ local Art = require("ArtAssets")
 local Assets = require("CombatSpawn")
 local Hud = {}
 
-local directory = assert(debug.getinfo(1, "S").source:match("^@(.+)[/\\][^/\\]+$"))
+local directory = assert(require("PBZRuntimePath").source(debug.getinfo(1, "S").source):match("^@(.+)[/\\][^/\\]+$"))
 local width, height = 1920, 1080
 local visible, collapsed = 3, 1
 local paper = { R = 1, G = .92, B = .79, A = 1 }
@@ -136,6 +136,7 @@ local function mount(view, root, kind)
     local canvas = make("CanvasPanel", box)
     box:SetContent(canvas)
     canvas:SetClipping(1)
+    view.canvas = canvas
 
     local floor = make("CanvasPanel", canvas)
     place(canvas, floor, 99, 683, 303, 62)
@@ -189,6 +190,16 @@ local function refresh(view, snapshot, now)
     if view.overtime ~= overtime then
         view.clock:SetColorAndOpacity({ SpecifiedColor = overtime and red or paper, ColorUseRule = 0 })
         view.overtime = overtime
+    end
+    if view.lastOpeningNotice ~= snapshot.openingNotice then
+        if snapshot.openingNotice then
+            view.openingNotice = view.openingNotice or text(view.canvas, 960, 138, .5, "heading", 30, paper)
+            view.openingNotice:SetText(FText(snapshot.openingNotice))
+        end
+        if view.openingNotice then
+            view.openingNotice:SetVisibility(snapshot.openingNotice and visible or collapsed)
+        end
+        view.lastOpeningNotice = snapshot.openingNotice
     end
     local result = snapshot.result
     if view.lastResult ~= result then

@@ -1,4 +1,4 @@
-"""Assemble the 2.1.0 native-checkpoint installer from verified local inputs."""
+"""Assemble the 2.1.x native-checkpoint installer from verified local inputs."""
 
 from __future__ import annotations
 
@@ -9,22 +9,29 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 
-from build import ROOT, sha256
-from stage_checkpoint_210 import PRESETS, RUNTIME_DIR, SCRIPTS_DIR
+from build import INSTALLER_PROBE_DLL, INSTALLER_PROBE_HASH, ROOT, sha256, verify_installer_probe
+from build_checkpoint_native import PROBE
+from stage_checkpoint_210 import CHECKPOINT_ARTWORK, PRESETS, RUNTIME_DIR, SCRIPTS_DIR
 
 
 HOST = "影境演武安装器.exe"
+INSTALLER_REVISION = "P3"
 BARRIER = "PBZSaveBarrier.dll"
-README = """# 影境演武 2.1.0 安装说明
+PRESSURE = "PBZDreamPressureNative.dll"
+README = """# 影境演武 {version} 安装说明
 
-2.1.0 使用 52 场地原版存点运行时。安装器检查 Steam 参考版 CL-302256_JKS-17280、旧 Steam 301524-17219 和已适配的 Epic 参考构建。自订压力按原有接口条件开放。
+演武使用 52 处原版存点。Steam 支持 1.0304629（CL-304629_JKS-17496）、参考版 CL-302256_JKS-17280 和旧版 CL-301524_JKS-17219。Epic 保留已适配的参考版本，其他 Epic 构建须通过原生存档接口和地图索引校验。
+
+自订 AI 压力适用于 Steam CL-302256 和 CL-304629。Epic 使用原版 AI 压力。
+
+Steam 游戏通过英文目录联接启动时，即使实际目录含非 ASCII 字符，也可以选择该英文联接安装。此流程使用随包的 UE4SS。
 
 1. 完整解压到游戏目录外，退出游戏，等待平台同步。
 2. 打开「影境演武安装器.exe」，选择对应的游戏位置和存档账号，点击「检查安装」。
 3. 按检查结果安装或覆盖，再通过游戏平台正常启动，从标题页进入「影境演武」。
 4. 遇到异常时在安装器里选择「导出诊断」。卸载时使用同一安装器的「卸载（保留进度）」。
 
-旧 Steam 和 Epic 的安装、升级、修复及卸载已通过离线回归。52 个场地在这两类客户端上的实际运行尚待确认。
+Epic 的安装流程已在离线环境验证。实际更新后的 Epic 客户端尚待进场验证。
 """
 
 
@@ -55,34 +62,52 @@ def file_hashes(root: Path) -> dict[str, str]:
             for path in sorted(root.rglob("*")) if path.is_file()}
 
 
-def stage_hashes(stage: Path) -> dict[str, str]:
-    profile = read_json(ROOT / "RELEASE_PROFILE.json")
-    manifest = read_json(local_file(ROOT, profile["runtimeManifest"]))
+def stage_hashes(stage: Path, manifest: dict) -> dict[str, str]:
     checkpoint = manifest["flows"]["checkpoint"]
     expected = {name: entry["sha256"] for name, entry in checkpoint.items()}
     expected.update({f"UiAssets/{name}": digest for name, digest in manifest["menuBackgrounds"].items()})
     actual = file_hashes(stage)
-    if profile["version"] != "2.1.0" or actual.keys() != expected.keys() | {PRESETS}:
+    if actual.keys() != expected.keys() | {PRESETS}:
         raise ValueError("Staged checkpoint files or menu artwork are incomplete")
     if any(actual[name] != digest for name, digest in expected.items()):
-        raise ValueError("Staged checkpoint files differ from the 2.1.0 manifest")
+        raise ValueError("Staged checkpoint files differ from the runtime manifest")
     return actual
+
+
+def copy_reference_checkpoint(source: Path, overlay: Path, files: dict[str, str]) -> None:
+    script_prefix = SCRIPTS_DIR.as_posix() + "/"
+    missing_artwork = sorted(name for name in CHECKPOINT_ARTWORK if script_prefix + name not in files)
+    if missing_artwork:
+        raise ValueError("Reference checkpoint artwork missing from manifest: " + ", ".join(missing_artwork))
+
+    inherited_files = {*CHECKPOINT_ARTWORK, "PBZPathIdentity.dll"}
+    for name, digest in files.items():
+        if not name.startswith(script_prefix):
+            raise ValueError(f"Invalid reference checkpoint file path: {name}")
+        relative = name[len(script_prefix):]
+        if relative.startswith("UiAssets/") or relative in inherited_files:
+            copy_verified(local_file(source, name), overlay / relative, digest)
 
 
 def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Path, channel: str) -> dict:
     if output.exists():
         raise FileExistsError(output)
 
+    profile = read_json(ROOT / "RELEASE_PROFILE.json")
+    version = profile["version"]
+    runtime_manifest = local_file(ROOT, profile["runtimeManifest"])
     base_runtime = base / RUNTIME_DIR
     distribution = read_json(base / "PackageManifest.json")
     reference = read_json(base_runtime / "CheckpointPayloadHashes.json")
     loader_hashes = read_json(base_runtime / "PayloadHashes.json")
     compiled = read_json(native / "DirectCheckpointBuild.json")
     host_build = read_json(installer / "InstallerBuild.json")
+    probe_files = {name: (installer / name).read_bytes() for name in (INSTALLER_PROBE_DLL, INSTALLER_PROBE_HASH)}
+    verify_installer_probe(probe_files[INSTALLER_PROBE_DLL], probe_files[INSTALLER_PROBE_HASH], host_build)
     scripts = stage / "Scripts"
-    staged = stage_hashes(scripts)
+    staged = stage_hashes(scripts, read_json(runtime_manifest))
     presets = read_json(scripts / PRESETS)
-    if (distribution["version"] != "2.0.3" or distribution["channel"] != "release"
+    if (distribution["version"] != profile["baseVersion"] or distribution["channel"] != "release"
             or compiled["referenceParser"] != reference["referenceParser"]
             or compiled["presetSha256"] != staged[PRESETS]
             or presets["slotCapacity"] != 60 or len(presets["maps"]) != 52
@@ -103,19 +128,11 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
 
         checkpoint_root = runtime / "CheckpointPayload"
         overlay = checkpoint_root / SCRIPTS_DIR
-        for name, digest in reference["files"].items():
-            if not name.startswith(script_prefix):
-                raise ValueError(f"Invalid reference checkpoint file path: {name}")
-            relative = name[len(script_prefix):]
-            if not relative.startswith("UiAssets/") and relative not in {
-                "PBZPathIdentity.dll", "PBZDreamPressureNative.dll"
-            }:
-                continue
-            original = local_file(base_runtime / "CheckpointPayload", name)
-            copy_verified(original, overlay / relative, digest)
+        copy_reference_checkpoint(base_runtime / "CheckpointPayload", overlay, reference["files"])
         for name, digest in staged.items():
             copy_verified(local_file(scripts, name), overlay / name, digest)
         copy_verified(native / BARRIER, overlay / BARRIER, compiled["dllSha256"])
+        copy_verified(native / PRESSURE, overlay / PRESSURE, compiled["pressureSha256"])
         write_json(runtime / "CheckpointPayloadHashes.json", {
             "schemaVersion": 2, "slotCount": 60, "playableSlotCount": 52, "reservedSlotCount": 8,
             "playerProfileCount": 8, "referenceParser": compiled["referenceParser"],
@@ -123,6 +140,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
             "nativeCheckpointAdmission": {
                 "schemaVersion": 1, "nativeOnly": True, "legacySteamAllowed": True,
                 "legacySteamParser": compiled["legacySteamParser"],
+                "steamCompatibilityProbeSha256": compiled["steamCompatibilityProbeSha256"],
             },
         })
 
@@ -138,29 +156,39 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
             for path in (ROOT / "src/installer").glob(pattern):
                 packaged = stage / path.name if path.name == "CheckpointPayload.ps1" else path
                 shutil.copyfile(packaged, integrated / path.name)
+        copy_verified(native / PROBE, integrated / PROBE, compiled["steamCompatibilityProbeSha256"])
+        for name, data in probe_files.items():
+            (integrated / name).write_bytes(data)
         copy_verified(installer / HOST, package / HOST, host_build["sha256"])
         shutil.copyfile(ROOT / "LICENSE", package / "LICENSE")
         shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", package / "THIRD_PARTY_NOTICES.md")
         shutil.copyfile(ROOT / "src/save_tool/vendor/LICENSE.MIT", package / "JSON-LICENSE.MIT")
-        (package / "README.md").write_text(README, encoding="utf-8")
-        (package / "安装说明.txt").write_text(README, encoding="utf-8-sig")
+        readme = README.format(version=version)
+        (package / "README.md").write_text(readme, encoding="utf-8")
+        (package / "安装说明.txt").write_text(readme, encoding="utf-8-sig")
         write_json(package / "BuildProvenance.json", {
-            "schemaVersion": 1, "version": "2.1.0", "channel": channel, "baseVersion": distribution["version"],
+            "schemaVersion": 1, "version": version, "channel": channel, "baseVersion": distribution["version"],
             "baseManifestSha256": sha256(base / "PackageManifest.json"),
-            "runtimeManifestSha256": sha256(ROOT / "src/runtime/release_210/Manifest.json"),
-            "nativeBuild": compiled, "installed": False, "gameLaunched": False,
+            "runtimeManifestSha256": sha256(runtime_manifest),
+            "nativeBuild": compiled, "installerBuild": host_build, "installed": False, "gameLaunched": False,
         })
 
         inventory = {name: {"bytes": (package / name).stat().st_size, "sha256": digest}
                      for name, digest in file_hashes(package).items()}
         write_json(package / "PackageManifest.json", {
-            **distribution, "name": "影境演武 2.1.0", "version": "2.1.0",
-            "channel": channel, "files": inventory,
+            **distribution, "name": f"影境演武 {version}", "version": version, "channel": channel,
+            "installerRevision": INSTALLER_REVISION,
+            "supportedBuilds": {
+                "steam": ["CL-304629_JKS-17496", "CL-302256_JKS-17280", "CL-301524_JKS-17219"],
+                "epic": ["reference", "verified-native-profile-and-map-indices"],
+            },
+            "files": inventory,
         })
         sums = "".join(f"{entry['sha256']}  {name}\n" for name, entry in inventory.items())
         (package / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
         package.rename(output)
-    return {"version": "2.1.0", "channel": channel, "mapSlots": 52, "files": len(inventory), "output": str(output)}
+    return {"version": version, "channel": channel, "installerRevision": INSTALLER_REVISION,
+            "mapSlots": 52, "files": len(inventory), "output": str(output)}
 
 
 def main() -> int:

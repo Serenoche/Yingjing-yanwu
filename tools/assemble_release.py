@@ -20,6 +20,8 @@ import tempfile
 from zipfile import ZipFile
 import zlib
 
+from build import INSTALLER_PROBE_DLL, INSTALLER_PROBE_HASH, verify_installer_probe
+
 ROOT = Path(__file__).resolve().parents[1]
 GAME_SHA256 = "4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423"
 UE4SS_SHA256 = "0b6b7f9430502c1fbeadb09740e586063dce42fe4f7d7a3ee7be51c9bd6ca304"
@@ -57,7 +59,7 @@ PRESSURE_RUNTIME_FILES = ("DreamPalacePressure.lua", "PressureControls.lua")
 PRESSURE_NATIVE_FILE = "PBZDreamPressureNative.dll"
 GENERATED = ("BossCatalog.lua", "GeneratedEncounterCatalog.lua", "GeneratedArenaScenes.lua", "TrainingMobCatalog.lua")
 INSTALLER_FILES = (
-    "Install-PbzIntegratedMenu.ps1", "Open-PbzInstaller.ps1", "PortablePaths.ps1",
+    "Install-PbzIntegratedMenu.ps1", "Open-PbzInstaller.ps1", "PortablePaths.ps1", "AsciiJunction.ps1",
     "SharedRuntime.ps1", "CompatibilityInstall.ps1", "Export-PbzDiagnostics.ps1",
     "ArenaMaps.ps1", "CheckpointPayload.ps1", "PBZModLoaderBridges.ps1",
     "PBZInstallHealth.ps1", "PBZInstallRecovery.ps1", "PBZRuntimeRepair.ps1",
@@ -455,6 +457,11 @@ def assemble(args: argparse.Namespace) -> dict:
             and installer_build.get("completeRelease") is False, "Installer host build metadata/checksum is invalid")
     pe64(host, host_name)
     files[host_name] = host
+    probe = read(installer / INSTALLER_PROBE_DLL)
+    sidecar = read(installer / INSTALLER_PROBE_HASH)
+    verify_installer_probe(probe, sidecar, installer_build)
+    files["IntegratedMenu/" + INSTALLER_PROBE_DLL] = probe
+    files["IntegratedMenu/" + INSTALLER_PROBE_HASH] = sidecar
     for name in INSTALLER_FILES:
         data = read(installer / name)
         require(data == read(ROOT / "src/installer" / name), f"Installer source was changed after compilation: {name}")

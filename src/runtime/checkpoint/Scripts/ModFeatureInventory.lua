@@ -1,5 +1,5 @@
 local Inventory = {}
-local source = debug.getinfo(1, "S").source
+local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
 local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local sequence = 0
 

@@ -40,11 +40,12 @@ local function customProvider(command)
 end
 
 function Integration.load(system)
+    require("PBZRuntimePath").assertCurrent()
     local command = system:GetCommandLine()
     command = (type(command) == "string" and command or command:ToString()):lower()
     -- Explicit test/custom profiles retain the existing strict isolation path.
     if customProvider(command) then return nil end
-    local source = debug.getinfo(1, "S").source
+    local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
     assert(source:sub(1, 1) == "@", "installed MOD script path is unavailable")
     local scripts = normalized(assert(source:sub(2):match("^(.*)[/\\][^/\\]+$")))
     local configPath = scripts .. "/IntegratedConfig.lua"

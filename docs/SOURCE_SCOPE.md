@@ -2,7 +2,7 @@
 
 ## 包含
 
-- `RELEASE_PROFILE.json` 是 2.1.0 的发行配置。`src/runtime/release_210/Manifest.json` 记录 52 图原版存点运行时的 Lua 来源与指纹。
+- `RELEASE_PROFILE.json` 是当前版本的发行配置。`src/runtime/release_210/Manifest.json` 记录 52 图原版存点运行时的 Lua 来源与指纹。
 - `src/runtime/release_210` 收录 2.1.0 原版存点运行时源码。`src/runtime/Scripts` 和 `src/runtime/checkpoint` 提供清单引用的公共 Lua、场地配置生成结果及画像定位元数据。
 - 浊梦 101 层构建从 `src/dream_palace` 读取成就目录、进度判定和楼层 AI 压力规则。
 - `src/roguelite` 收录独立的肉鸽规则原型，其代码未列入 2.1.0 运行时清单。

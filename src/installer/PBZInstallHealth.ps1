@@ -1,4 +1,7 @@
 ﻿# Status and read-only checks shared by the installer UI and engine.
+$script:pbzFileAccessProbePath = Join-Path $PSScriptRoot 'PBZFileAccessProbe.dll'
+$script:pbzFileAccessProbeChecksum = Join-Path $PSScriptRoot 'PBZFileAccessProbe.sha256'
+
 function Stop-PbzInstall([string] $Code, [string] $Message, [string] $Target = '', [int] $NativeCode = 0) {
     $errorInfo = [InvalidOperationException]::new($Message)
     $errorInfo.Data['PbzCode'] = $Code
@@ -14,7 +17,19 @@ function Get-PbzInstallError($Record) {
     $target = ''
     $rollback = ''
     $stage = $script:pbzInstallerStage
+    $exceptionType = ''
+    $hResult = ''
+    $exceptionWin32Code = 0
+    $accessCheck = ''
+    $accessTarget = ''
     for ($cause = $Record.Exception; $cause; $cause = $cause.InnerException) {
+        $exceptionType = $cause.GetType().FullName
+        $hResult = '0x{0:X8}' -f $cause.HResult
+        if ($cause -is [ComponentModel.Win32Exception]) { $exceptionWin32Code = $cause.NativeErrorCode }
+        if (!$accessCheck -and $cause.Data['PbzAccessCheck']) {
+            $accessCheck = [string]$cause.Data['PbzAccessCheck']
+            $accessTarget = [string]$cause.Data['PbzAccessTarget']
+        }
         if ($cause.Data['PbzStage']) { $stage = [string]$cause.Data['PbzStage'] }
         if (!$rollback -and $cause.Data['PbzRollback']) { $rollback = [string]$cause.Data['PbzRollback'] }
         if (!$code -and $cause.Data['PbzCode']) {
@@ -39,7 +54,9 @@ function Get-PbzInstallError($Record) {
         }
     }
     if (!$rollback -and $code -in @('RECOVERY_PENDING','RECOVERY_UNSAFE','RECOVERY_CONFLICT')) { $rollback = 'needs_recovery' }
+    if (!$target) { $target = $accessTarget }
     return @{ code=$code; target=$target; nativeCode=$native; error=$Record.Exception.Message;
+        exceptionType=$exceptionType; hResult=$hResult; exceptionWin32Code=$exceptionWin32Code; accessCheck=$accessCheck;
         stage=$stage; rollback=if($rollback) { $rollback } else { 'unchanged' } }
 }
 
@@ -56,6 +73,10 @@ function Format-PbzIssue($Issue, [switch] $ShowRollback) {
         'WRITE_PROTECTED' { '安装目标所在磁盘禁止写入。请解除写保护，或在游戏平台中将游戏移到可写磁盘，再重试。' }
         'DISK_FULL' { '磁盘空间不足。请清理游戏所在磁盘的空间，再重新检查安装。' }
         'CHECK_FAILED' {
+            if ($Issue.accessCheck -eq 'probe_load') {
+                '无法读取安装权限检查组件。请完整解压安装包后再试。若仍失败，请导出诊断。'
+                break
+            }
             switch ($Issue.stage) {
                 { $_ -in @('package','startup') } { '安装包缺少文件或校验失败。请重新下载，完整解压 ZIP 后再打开安装器。' }
                 { $_ -in @('selection','game_path','account') } { '无法读取所选游戏或存档目录。请从游戏平台打开「浏览本地文件」，重新选择游戏目录和存档账号。' }
@@ -97,30 +118,28 @@ function Assert-PbzPackagePaths([string] $Root) {
     }
 }
 
-function Initialize-PbzFileAccessProbe {
-    if (!('PbzInstaller.FileAccessProbe' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-
-namespace PbzInstaller {
-    public static class FileAccessProbe {
-        [DllImport("kernel32.dll")]
-        public static extern uint GetACP();
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern SafeFileHandle CreateFile(
-            string path, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
-
-        public static int Check(string path, uint access) {
-            using (SafeFileHandle handle = CreateFile(path, access, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
-                return handle.IsInvalid ? Marshal.GetLastWin32Error() : 0;
-            }
-        }
-    }
+function Get-PbzFileSha256([string] $Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
 }
-'@
+
+function Initialize-PbzFileAccessProbe {
+    if ('PbzInstaller.FileAccessProbe' -as [type]) { return }
+    try {
+        $expectedHash = [IO.File]::ReadAllText($script:pbzFileAccessProbeChecksum).Trim()
+        if ($expectedHash -cnotmatch '^[a-f0-9]{64}$' -or (Get-PbzFileSha256 $script:pbzFileAccessProbePath) -cne $expectedHash) {
+            throw [IO.InvalidDataException]::new('安装权限检查组件校验失败。')
+        }
+        $probeAssembly = [Reflection.Assembly]::LoadFrom($script:pbzFileAccessProbePath)
+        [void]$probeAssembly.GetType('PbzInstaller.FileAccessProbe', $true)
+    } catch {
+        $_.Exception.Data['PbzAccessCheck'] = 'probe_load'
+        $_.Exception.Data['PbzAccessTarget'] = 'IntegratedMenu/PBZFileAccessProbe.dll'
+        throw
     }
 }
 
@@ -137,7 +156,11 @@ function Assert-PbzLuaGamePath($Layout) {
 
 function Get-PbzPathAccess([string] $Path, [uint32] $Access) {
     Initialize-PbzFileAccessProbe
-    return [PbzInstaller.FileAccessProbe]::Check($Path, $Access)
+    try { return [PbzInstaller.FileAccessProbe]::Check($Path, $Access) } catch {
+        $_.Exception.Data['PbzAccessCheck'] = if ($Access -eq 6) { 'directory_write' } else { 'move_target' }
+        $_.Exception.Data['PbzAccessTarget'] = $Path
+        throw
+    }
 }
 
 function Get-PbzTreeItems([string] $Directory) {
@@ -251,7 +274,10 @@ function Assert-PbzMissingRuntimeReceipt($Prior, [bool] $Shared) {
 
 function New-PbzPreflight([string] $State, [string] $Action, [string] $Message) {
     if ($layout.EntryRoot -ine $layout.InstallRoot) { $Message = '已识别游戏目录联接。' + $Message }
-    return [pscustomobject]@{ state=$State; action=$Action; message=$Message;
+    if ($asciiJunction) {
+        $Message = '将使用英文联接运行演武。请保持联接指向当前游戏。' + $Message
+    }
+    return [pscustomobject]@{ state=$State; action=$Action; message=$Message; asciiJunction=[bool]$asciiJunction;
         platform=$layout.Store; gameExe=$game; gameSha256=$actualGameHash; flow=$checkpointFlow; reuseLoader=[bool]$shared }
 }
 

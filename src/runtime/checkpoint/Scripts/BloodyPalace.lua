@@ -22,12 +22,69 @@ local NextFloorPreload = require("DreamPalacePreload")
 -- Unreal distances are in centimeters. 120 m covers the Xigu combat enclosure.
 local ARENA_RADIUS = 12000
 local CORPSE_WAIT_LIMIT = 3
+local OPENING_RETRY_AFTER = 12
+local OPENING_RECOVERY_LIMIT = 35
+local OPENING_REBUILD_LIMIT = 3
+local CONTROLLER_RETRY_LIMIT = 3
 local DEBUG_INVULNERABLE = "CharacterState.Stand.Invulnerable.Debug"
+local AI_UNPOSSESS = "/PBZCombatAsset/Prototypes/AI/BP_PBZAIController.BP_PBZAIController_C:ReceiveUnPossess"
 local Palace = {}
 Palace.__index = Palace
 
 local function log(message) print("[PBZBloodyPalace] " .. message .. "\n") end
 local function valid(object) return object and object:IsValid() end
+
+local function openingLog(floor, stage, unit, event, controller, detail)
+    log(("opening unit; floor=%d; stage=%d; slot=%d; unit=%s; actor=%s; event=%s; controller=%s%s")
+        :format(floor, stage, unit.slot, unit.id, unit.address, event, tostring(controller or "none"),
+            detail and ("; " .. detail) or ""))
+end
+
+local function openingMotion(actor)
+    local ok, detail = pcall(function()
+        local position = actor:K2_GetActorLocation()
+        local coordinates = ("position=(%.1f,%.1f,%.1f)"):format(position.X, position.Y, position.Z)
+        local movement = actor.CharacterMovement
+        if not valid(movement) then return coordinates end
+        local velocity = movement.Velocity
+        return coordinates .. ("; movementMode=%s; vz=%s"):format(tostring(movement.MovementMode),
+            tostring(velocity and velocity.Z))
+    end)
+    if ok then return detail end
+end
+
+local function watchOpeningUnpossess(opening, floor, stage, tracedUnits)
+    if type(RegisterHook) ~= "function" then return end
+    local hook = {}
+    local ok, pre, post = pcall(RegisterHook, AI_UNPOSSESS, function(context, pawnParameter)
+        pcall(function()
+            if opening.unpossessHook ~= hook then return end
+            local actor = pawnParameter:get()
+            local unit = valid(actor) and tracedUnits[tostring(actor:GetAddress())]
+            if not unit then return end
+            local controller = context:get()
+            local destroying = actor:IsActorBeingDestroyed()
+            local motion = not destroying and openingMotion(actor) or unit.lastMotion
+            local detail = destroying and ("actorState=destroying" .. (motion and "; last " .. motion or "")) or motion
+            openingLog(floor, stage, unit, "native-unpossess", valid(controller) and controller:GetAddress(),
+                detail)
+        end)
+    end)
+    if ok and type(pre) == "number" and type(post) == "number" then
+        hook[1], hook[2] = pre, post
+        opening.unpossessHook = hook
+    else
+        log(("opening unpossess hook unavailable; floor=%d; stage=%d"):format(floor, stage))
+    end
+end
+
+local function stopOpeningWatch(opening)
+    local hook = opening and opening.unpossessHook
+    if not hook then return end
+    opening.unpossessHook = nil
+    local ok, reason = pcall(UnregisterHook, AI_UNPOSSESS, hook[1], hook[2])
+    if not ok then log("opening unpossess hook cleanup: " .. tostring(reason)) end
+end
 
 local function corpseVisible(actor)
     if not valid(actor) or actor:IsActorBeingDestroyed() or actor.bHidden == true then return false end
@@ -294,7 +351,7 @@ local function setOpponent(self, challenge)
     challenge.stageIndex, challenge.startedAt, challenge.lastSample = 1, nil, nil
     challenge.nextSpawn, challenge.spawnDeadline, challenge.level = nil, nil, nil
     challenge.status, challenge.message = "waiting", "正在准备第 " .. self.floor .. " 场"
-    self.engagement = { requests = {}, confirmed = {} }
+    self.engagement = {}
     self.clockReadyAt, self.shachiRecovery = nil, nil
     self.combatBonus, self.rewards = 0, {}
 end
@@ -580,6 +637,32 @@ end
 function Palace:onStageReady(challenge)
     local stage = challenge.entry.stages[challenge.stageIndex]
     local floor = Progress.sourceFloor(self.floor)
+    local opening = self.engagement
+    if opening then
+        stopOpeningWatch(opening)
+        opening.units, opening.startedAt, opening.nextAt = {}, nil, nil
+        opening.nextLog, opening.slow = nil, nil
+        local records = challenge.observer.recordsByAddress
+        local tracedUnits = {}
+        for index, actor in ipairs(challenge.bosses) do
+            local address = actor:GetAddress()
+            local unit = { slot = index, id = stage.members[index] and stage.members[index].id or stage.id or stage.name,
+                address = tostring(address), record = records[address] }
+            unit.traceMotion = unit.id == "M065"
+            opening.units[index] = unit
+            local ok, controller = pcall(function()
+                local controller = actor:GetController()
+                return valid(controller) and controller:GetAddress() or nil
+            end)
+            if unit.traceMotion then
+                unit.lastMotion = openingMotion(actor)
+                tracedUnits[unit.address] = unit
+            end
+            openingLog(self.floor, challenge.stageIndex, unit, "spawned", ok and controller or nil,
+                not ok and ("readError=" .. tostring(controller)) or unit.lastMotion)
+        end
+        if next(tracedUnits) then watchOpeningUnpossess(opening, self.floor, challenge.stageIndex, tracedUnits) end
+    end
     self.shachiRecovery = Balance.recoveryTargets(stage, challenge.bosses, floor, self.tier and self.tier.id)
     if self.tier and floor == 101 and not challenge.fengXuePursuit then
         challenge.fengXuePursuit = require("DreamPalaceFengXuePursuit").start(self.pawn, stage, challenge.bosses)
@@ -612,6 +695,18 @@ function Palace:onStageReady(challenge)
     end
     log(("spawned floor=%d stage=%d/%d count=%d roster=%s"):format(self.floor, challenge.stageIndex,
         #challenge.entry.stages, #challenge.bosses, table.concat(units, ",")))
+end
+
+function Palace:failOpening(challenge, reason)
+    self:closeFade()
+    self.menu:releasePlayer()
+    stopOpeningWatch(self.engagement)
+    challenge:resetPalaceOpening()
+    if self.playerControl then self.playerControl:close(); self.playerControl = nil end
+    self.state = "opening-failed"
+    self.engagement.notice = ("第 %d 层接战失败，请从系统菜单离开浊梦"):format(self.floor)
+    challenge.status, challenge.message = "opening-failed", self.engagement.notice
+    log(("opening failed; floor=%d; stage=%d; reason=%s"):format(self.floor, challenge.stageIndex, reason))
 end
 
 function Palace:keepArenaTargets(challenge, gameplay, pawn, now)
@@ -661,34 +756,115 @@ end
 
 function Palace:engage(challenge, pawn, now, gameNow)
     local state = self.engagement
-    if not state or now < (state.nextAt or 0) then return end
+    if not state then return true end
+    if now < (state.nextAt or 0) then return false end
     self:observeExternalAid(pawn, now)
-    state.nextAt = now + .25
-    state.deadline = state.deadline or now + 5
-    state.readyDeadline = state.readyDeadline or gameNow + 12
-    local engage, complete, reason = require("EncounterEngage"), true, nil
-    for _, actor in ipairs(challenge.bosses) do
-        if valid(actor) then
-            local address = actor:GetAddress()
-            if not state.confirmed[address] then
-                local request = state.requests[address] or {}
-                state.requests[address] = request
-                local ready, why = engage.start(actor, pawn, request, now)
-                if ready then state.confirmed[address] = true else complete, reason = false, why end
+    state.startedAt = state.startedAt or gameNow
+    state.nextAt = now + (state.slow and 1 or .25)
+    local engage = require("EncounterEngage")
+    local units, stage = state.units, challenge.stageIndex
+    local prepared = true
+    for _, unit in ipairs(units) do
+        local actor = challenge.bosses[unit.slot]
+        local status = { dead = true }
+        if not (unit.record and unit.record.dead) then
+            local ok, result = pcall(engage.openingStatus, actor, pawn)
+            status = ok and result or { reason = tostring(result) }
+        end
+        if unit.traceMotion and not status.gone and not status.dead then
+            unit.lastMotion = openingMotion(actor) or unit.lastMotion
+        end
+        if status.missingController then
+            unit.retryAt = unit.retryAt or gameNow + .75
+            local attempts = unit.attempts or 0
+            if gameNow >= unit.retryAt and (attempts < CONTROLLER_RETRY_LIMIT or state.slow) then
+                unit.attempts, unit.retryAt = attempts + 1, gameNow + (state.slow and 10 or 2)
+                local recovered, result = pcall(engage.recoverOpeningController, actor, pawn)
+                status = recovered and result or { reason = tostring(result) }
+                openingLog(self.floor, stage, unit, "controller-retry", status.controller,
+                    ("attempt=%d; result=%s"):format(unit.attempts, status.reason or "ready"))
             end
         end
+        if unit.controller ~= status.controller or not status.ready then
+            unit.confirmed, unit.request = nil, nil
+        end
+        unit.controller, unit.status = status.controller, status
+        if not status.ready and not status.dead then prepared = false end
     end
-    if complete then
+    -- Wait for every living unit's native AI before waking any of the wave.
+    local pending, failedMembers, memberGone = {}, {}, false
+    for _, unit in ipairs(units) do
+        local status = unit.status
+        local event, reason = "ready", status.reason
+        if status.dead then
+            event = "dead"
+        elseif unit.confirmed then
+            event = "engaged"
+        elseif prepared then
+            unit.request = unit.request or {}
+            local ok, ready, why = pcall(engage.start, challenge.bosses[unit.slot], pawn, unit.request, now)
+            if ok and ready then
+                event, unit.confirmed = why == "already-dead" and "dead" or "engaged", true
+            else
+                event, reason = "waiting", tostring(ok and why or ready)
+            end
+        elseif not status.ready then
+            event = "waiting"
+        end
+        if event == "waiting" then
+            pending[#pending + 1] = unit.id .. "[" .. unit.slot .. "]=" .. reason
+            failedMembers[unit.slot] = true
+            memberGone = memberGone or status.gone ~= nil
+        end
+        if event ~= unit.lastEvent or reason ~= unit.lastReason or status.controller ~= unit.lastController
+            or status.gone ~= unit.lastGone then
+            local detail = reason and ("reason=" .. reason) or nil
+            if status.gone then detail = detail .. "; actorState=" .. status.gone end
+            if unit.lastMotion and event == "waiting" then
+                detail = detail .. "; " .. (status.gone and "last " or "") .. unit.lastMotion
+            end
+            openingLog(self.floor, stage, unit, event, status.controller, detail)
+            unit.lastEvent, unit.lastReason, unit.lastController = event, reason, status.controller
+            unit.lastGone = status.gone
+        end
+    end
+    if #pending == 0 then
+        stopOpeningWatch(state)
         challenge.awake, self.engagement = true, nil
+        if challenge.status == "waiting" then challenge.status, challenge.message = "ready", "敌人已接战" end
         if self.floor == 1 and not self.practiceFloor and not self.testRange then Progress.discard(self.path) end
+        if not self.fade then self.clockReadyAt = gameNow end
         self:reveal(now)
         self:playMusic(challenge, now)
         log("opening combat engaged; floor=" .. self.floor .. "; count=" .. #challenge.bosses)
-    elseif now >= state.deadline and now >= (state.nextLog or 0) then
-        log("waiting for opening combat; floor=" .. self.floor .. "; reason=" .. tostring(reason))
-        state.nextLog = now + 5
+        return true
     end
-    assert(complete or gameNow < state.readyDeadline, "血宫敌人未完成接战：" .. tostring(reason))
+    local elapsed = gameNow - state.startedAt
+    local rebuilds = state.rebuilds or 0
+    local reason = table.concat(pending, ", ")
+    if memberGone or elapsed >= (rebuilds == 0 and OPENING_RETRY_AFTER or OPENING_RECOVERY_LIMIT) then
+        if rebuilds >= OPENING_REBUILD_LIMIT then
+            self:failOpening(challenge, reason)
+            return false
+        end
+        state.rebuilds = rebuilds + 1
+        state.notice = "敌人接战未就绪，正在恢复当前层"
+        -- Leave the system menu and movement usable if native recovery stalls.
+        self:closeFade()
+        self.menu:releasePlayer()
+        stopOpeningWatch(state)
+        log(("retrying opening stage; floor=%d; stage=%d; attempt=%d; pending=%s")
+            :format(self.floor, stage, state.rebuilds, reason))
+        challenge:resetPalaceOpening({ attempt = state.rebuilds, members = failedMembers })
+    elseif elapsed >= OPENING_RETRY_AFTER and not state.slow then
+        state.slow = true
+        state.notice = "当前层接战仍在恢复，可从系统菜单离开浊梦"
+        log(("opening stage still recovering; floor=%d; stage=%d; pending=%s"):format(self.floor, stage, reason))
+    elseif elapsed >= 5 and now >= (state.nextLog or 0) then
+        state.nextLog = now + (state.slow and 15 or 5)
+        log(("waiting for opening combat; floor=%d; stage=%d; pending=%s"):format(self.floor, stage, reason))
+    end
+    return false
 end
 
 function Palace:clearRound(challenge, sample, now, realNow)
@@ -735,6 +911,7 @@ end
 function Palace:finish(challenge, now, result, realNow, timedOut)
     self:closePreload("settlement")
     if self.state == "result" then return end
+    stopOpeningWatch(self.engagement)
     if self.playerControl then self.playerControl:close() end
     if challenge.mobPressure then challenge:closeMobPressure() end
     local mobDefeat
@@ -959,6 +1136,10 @@ function Palace:beforeTick(challenge, gameplay, system, pawn, now, realNow)
         else self:updateResult(challenge, gameplay, gameplay:GetPlayerController(pawn, 0), realNow) end
         return true
     end
+    if self.state == "opening-failed" then
+        assert(self.menu:update(realNow), "血宫系统菜单已离开当前角色")
+        return true
+    end
     if self.pawnAddress and (self.playerDied or pawn:GetAddress() ~= self.pawnAddress or dead(pawn)) then
         if self.arenaEntered and (self.playerDied or valid(self.pawn) and dead(self.pawn)) then
             self:finish(challenge, now, "failure", realNow)
@@ -1110,21 +1291,23 @@ function Palace:hud(challenge, now)
 end
 
 function Palace:battleHud(challenge, now)
+    local openingNotice = self.engagement and self.engagement.notice
     if self.closed or not self.arenaEntered or self.state == "result" or self.ending
-        or (self.state == "combat" and not challenge.startedAt and not self.fade) then return nil end
+        or (self.state == "combat" and not challenge.startedAt and not self.fade and not openingNotice) then return nil end
     local fade = self.fade or challenge.stageFade
     local remaining = self:remaining(challenge, now)
     if not (self.tier and self.tier.assist) then remaining = math.max(0, remaining) end
     local result = self.floorResult
     if result and hasEnding(self, challenge) then result = nil end
-    return { floor = self.floor, remaining = remaining, result = result,
+    return { floor = self.floor, remaining = remaining, result = result, openingNotice = openingNotice,
         rewards = self.rewards, fading = fade ~= nil, covered = fade ~= nil and fade.phase ~= "out" }
 end
 
 function Palace:onMapPre(challenge)
     self:closePreload("map-change")
+    stopOpeningWatch(self.engagement)
     -- Stock respawn can replace the pawn between service ticks.
-    if self.state ~= "result" and self.arenaEntered
+    if self.state ~= "result" and self.state ~= "opening-failed" and self.arenaEntered
         and (self.playerDied or valid(self.pawn) and dead(self.pawn)) then
         self:finish(challenge, challenge.lastPalaceTime or 0, "failure")
     end
@@ -1132,6 +1315,7 @@ end
 
 function Palace:close()
     self:closePreload("run-closed")
+    stopOpeningWatch(self.engagement)
     self.closed = true
     if self.playerControl then self.playerControl:close(); self.playerControl = nil end
     if self.stopDeathWatch then self.stopDeathWatch(); self.stopDeathWatch = nil end

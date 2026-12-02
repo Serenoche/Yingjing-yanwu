@@ -15,7 +15,6 @@ local ArenaScenes = require("ArenaScenes")
 local BossMechanics = require("ArenaBossMechanics")
 
 local LionArena = require("LionArena")
-local LionOverheat = require("LionOverheat")
 local XiguBossArena = require("XiguBossArena")
 local XiguBossRecovery = require("XiguBossRecovery")
 local JingYeMount = require("JingYeMount")
@@ -180,15 +179,7 @@ local function appendHistory(profilePath, report)
     assert(wrote and closed, reason or closeReason)
 end
 
-local function clearBossFlow(actor)
-    if not valid(actor) then return end
-    local readable, flow = pcall(function() return actor.BP_PBZFlowComponent end)
-    if not readable then return end -- Some enemy classes have no story component.
-    if not valid(flow) then return end
-    flow.bAutoStartRootFlow = false
-    if valid(flow.RootFlow) and valid(flow:GetRootFlowInstance()) then flow:FinishRootFlow(flow.RootFlow, 1) end
-    flow:PBZUnregister()
-end
+local clearBossFlow = CombatSpawn.clearStoryFlow
 
 local function destroyPalaceMobs(roots)
     local actors, seen = {}, {}
@@ -276,7 +267,8 @@ local function showZhan(gameplay, pawn)
 end
 
 local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, scene, nativeEncounter, mounts, prepareChiLian,
-    palaceMechanics, statCycles, classPlan, spawnClearance, arrivalPreload, spawnSlot, bossMechanics, squad, memberIndex, run)
+    palaceMechanics, statCycles, classPlan, spawnClearance, arrivalPreload, spawnSlot, bossMechanics, squad, memberIndex,
+    recoveryPoints)
     local mathLibrary = required("/Script/Engine.Default__KismetMathLibrary")
     local spawner = required("/Script/SGameAI.Default__SGameAIFunctionLibrary")
     local class, reason
@@ -300,6 +292,11 @@ local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, sc
     if preferred and preferred > 1 then
         candidates = { table.unpack(candidates) }
         table.insert(candidates, 1, table.remove(candidates, preferred))
+    end
+    if recoveryPoints and #recoveryPoints > 0 then
+        local points = { table.unpack(recoveryPoints) }
+        for _, candidate in ipairs(candidates) do points[#points + 1] = candidate end
+        candidates = points
     end
     local minimumDistance = entry.regularMob and 1100 or (spawnClearance or 3000)
     local failures = {}
@@ -388,9 +385,6 @@ local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, sc
                                 deferred:K2_DestroyActor()
                                 return nil, nil, pending
                             end
-                        end
-                        if LionOverheat.required(entry) then
-                            return LionOverheat.finish(run, entry, gameplay, pawn, deferred, transform, enemyCycle, statCycles)
                         end
                         return CombatSpawn.finish(gameplay, pawn, deferred, transform, enemyCycle, true, statCycles)
                     end
@@ -550,7 +544,7 @@ function Challenge:command(gameplay, system, pawn, realNow, command)
                 ability.setCycleSkills(pawn, 0)
                 self.abilityProfilePawn = pawn
             end
-            return ability.open(gameplay, pawn)
+            return ability.open(gameplay, pawn, self.mode == "practice" and self.playerCycle == 0)
         end)
         if opened and result == true then
             self.ability, self.view = ability, "ability"
@@ -882,7 +876,6 @@ function Challenge:clearStage(retirePracticeBossBars, keepGauntletPreload)
             end
         end
     end
-    LionOverheat.clear(self, keepGauntletPreload)
     BossMechanics.closeFor(self)
     if self.lionArena then
         local cleaned,reason=pcall(self.lionArena.close,self.lionArena)
@@ -901,6 +894,17 @@ function Challenge:clearStage(retirePracticeBossBars, keepGauntletPreload)
         end
     end
     self.bosses, self.ownedActors, self.boss, self.awake = {}, {}, nil, false
+end
+
+function Challenge:resetPalaceOpening(retry)
+    if self.observer then
+        self.observer:close()
+        self.observer = nil
+    end
+    self:clearStage()
+    self.lastSample, self.nextSpawn, self.spawnDeadline, self.level = nil, nil, nil, nil
+    self.retryingPalaceOpening = retry
+    self.status, self.message = "waiting", "正在重试本层接战"
 end
 
 function Challenge:prepareNativeEncounter(gameplay, system, pawn)
@@ -1031,6 +1035,7 @@ function Challenge:spawnStage(gameplay, system, pawn)
         self.palaceMechanics = mechanics
     end
     local actors, levels = {}, {}
+    local spawningMember
     local statCycles = self.palace and self.entry.statCycles or nil
     local spawnClearance = self.stageIndex > 1 and self.scene.phaseSpawnClearance or self.scene.spawnClearance
     local function prepareChiLian(ground, rotation)
@@ -1065,17 +1070,21 @@ function Challenge:spawnStage(gameplay, system, pawn)
         end
         local occupied = squad and squad:activeSupports() or actors
         for index, member in ipairs(stage.members) do
+            spawningMember = member
             local cycle = self.enemyCycle
             if self.palace then cycle = member.enemyCycle or stage.enemyCycle or cycle end
+            local recoveryPoints = self.retryingPalaceOpening and stage.regularMobs
+                and PalaceFormation.recoveryPoints(self, index)
             local actor, level, reason, rejectedSlot = spawnBoss(member, cycle, gameplay, system, pawn, occupied, self.scene,
                 self.lengtu, self.mounts, prepareChiLian, self.palaceMechanics, member.statCycles or statCycles,
-                classPlan, spawnClearance, arrival, slots and slots[index], self.bossMechanics, squad, index, self)
+                classPlan, spawnClearance, arrival, slots and slots[index], self.bossMechanics, squad, index, recoveryPoints)
             if not valid(actor) then
                 if rejectedSlot then PalaceFormation.reject(self, stage, rejectedSlot) end
                 spawnWait(self, gameplay, pawn, reason or "候选生成条件未满足")
                 return
             end
             actors[#actors + 1], levels[#levels + 1] = actor, level
+            if self.bossMechanics then self.bossMechanics:finishBoss(actor) end
             if squad then
                 occupied[#occupied+1] = actor
                 squad:finishBoss(actor, index)
@@ -1105,9 +1114,14 @@ function Challenge:spawnStage(gameplay, system, pawn)
                 pcall(function() actor:K2_DestroyActor() end)
             end
         end
-        LionOverheat.clear(self, ok)
         BossMechanics.closeFor(self)
-        if not ok then error(failure, 0) end
+        if not ok then
+            if self.retryingPalaceOpening and spawningMember and tostring(failure):match("spawned enemy has no controller$") then
+                spawnWait(self, gameplay, pawn, "等待新生成敌人的 AI 控制器（" .. spawningMember.id .. "）")
+                return false
+            end
+            error(failure, 0)
+        end
         return false
     end
     self.palaceFormationRetry = nil
@@ -1352,6 +1366,41 @@ function Challenge:restorePhaseTravel(gameplay, system, pawn, now, realNow)
     return true
 end
 
+local function openRetryEntrance(run, pawn)
+    if run.scene.runtimeModule ~= "XiguBossArena" then return end
+    local ok, failure = pcall(XiguBossArena.updateCombat, pawn, false, run.scene)
+    if not ok and failure ~= run.retryEntranceError then
+        print("[PBZTestArenaNative] Retry entrance: " .. tostring(failure) .. "\n")
+    end
+    run.retryEntranceError = not ok and failure or nil
+end
+
+local function schedulePlayerRetry(run, pawn, at, message)
+    run.startedAt, run.reloadAt, run.groupAggro, run.awake = nil, at, nil, false
+    run.status, run.message = "resetting", message
+    openRetryEntrance(run, pawn)
+end
+
+function Challenge:retryWhileSceneWaiting(gameplay, pawn, now)
+    if self.palace or self.reloadRequested or self.reloadAt or not self.pawnAddress
+        or self.status == "won" or self.status == "error" then return end
+    local respawned = pawn:GetAddress() ~= self.pawnAddress
+    if not respawned and not (self.observer and self.observer:playerDead()) then return end
+
+    self:checkpointLoadout(pawn,self.slot)
+    if respawned then
+        if self.startedAt then self:record(pawn, self.lastSample or {}, now, "failure") end
+        if self.practice then pcall(self.practice.close, self.practice); self.practice = nil end
+        if self.difficulty then pcall(self.difficulty.close, self.difficulty); self.difficulty = nil end
+    else
+        self:record(pawn, self.observer:read(now), now, "failure")
+    end
+    self:closeTransition()
+    local realNow = gameplay:GetRealTimeSeconds(pawn)
+    schedulePlayerRetry(self, pawn, realNow + (respawned and 0 or 1.5),
+        respawned and "玩家已重生，正在从首阶段重置挑战" or "玩家阵亡，正在重置挑战")
+end
+
 function Challenge:updateTransition(gameplay, system, pawn, now, realNow)
     if not self.transitionStep then return false end
     local practiceTransition = self.practicePhaseTransition
@@ -1363,8 +1412,7 @@ function Challenge:updateTransition(gameplay, system, pawn, now, realNow)
         self:checkpointLoadout(pawn,self.slot)
         self:record(pawn, sample, now, "failure")
         self:closeTransition()
-        self.startedAt, self.reloadAt = nil, realNow + 1.5
-        self.status, self.message = "resetting", "玩家阵亡，正在从首阶段重置挑战"
+        schedulePlayerRetry(self, pawn, realNow + 1.5, "玩家阵亡，正在从首阶段重置挑战")
         return true
     end
     if self.palace and self.startedAt and self.palace:checkTime(self, now, realNow) then return true end
@@ -1712,6 +1760,7 @@ function Challenge:updateMenuOnly(gameplay, system, pawn, now)
     end
     if self.status == "error" then return false end
     if self.reloadAt then
+        openRetryEntrance(self, pawn)
         if realNow < self.reloadAt then return true end
         if not RetryPreload.beforeReload(self, gameplay, pawn, realNow) then return true end
         self:checkpointLoadout(pawn,self.slot)
@@ -1767,6 +1816,7 @@ function Challenge:tick(gameplay, system, pawn, now)
     if self.palace then
         self.lastPalaceTime = now
         if self.palace:beforeTick(self, gameplay, system, pawn, now, realNow) then return end
+        if self.palace.engagement and gameplay:IsGamePaused(pawn) then return end
     end
     if self.pawnAddress and pawn:GetAddress() ~= self.pawnAddress and not self.reloadAt then
         self:checkpointLoadout(pawn,self.slot)
@@ -1774,8 +1824,7 @@ function Challenge:tick(gameplay, system, pawn, now)
         self:closeTransition()
         if self.practice then pcall(self.practice.close, self.practice); self.practice = nil end
         if self.difficulty then pcall(self.difficulty.close, self.difficulty); self.difficulty = nil end
-        self.startedAt, self.reloadAt = nil, realNow
-        self.status, self.message = "resetting", "玩家已重生，正在从首阶段重置挑战"
+        schedulePlayerRetry(self, pawn, realNow, "玩家已重生，正在从首阶段重置挑战")
     end
     if not self.reloadAt then
         if self.lionArena then self.lionArena:update(pawn,realNow) end
@@ -1876,8 +1925,7 @@ function Challenge:tick(gameplay, system, pawn, now)
         self:checkpointLoadout(pawn,self.slot)
         if self.startedAt then self:record(pawn, self.lastSample or {}, now, "failure") end
         self:closeTransition()
-        self.startedAt, self.reloadAt = nil, realNow
-        self.status, self.message = "resetting", "玩家已重生，正在从首阶段重置挑战"
+        schedulePlayerRetry(self, pawn, realNow, "玩家已重生，正在从首阶段重置挑战")
         return
     end
 
@@ -1925,6 +1973,20 @@ function Challenge:tick(gameplay, system, pawn, now)
         end
         self.spawnDeadline = self.spawnDeadline or now + 12
         local spawned = self:spawnStage(gameplay, system, pawn)
+        if self.retryingPalaceOpening then
+            if not spawned then
+                if now >= self.spawnDeadline then
+                    self.palace:failOpening(self, self.spawnWaitReason or "敌人生成超时")
+                    return
+                end
+                local retry = self.retryingPalaceOpening
+                retry.spawnFailures = (retry.spawnFailures or 0) + 1
+                self.nextSpawn = now + 2
+                self.message = "正在重试本层接战：" .. (self.spawnWaitReason or "等待敌人生成")
+                return
+            end
+            self.retryingPalaceOpening = nil
+        end
         local recovering, restarted
         if self.phaseTravel then
             recovering, restarted = XiguBossRecovery.protectArrival(self, gameplay, system, pawn, realNow)
@@ -1939,7 +2001,7 @@ function Challenge:tick(gameplay, system, pawn, now)
                 if sample.playerDead then
                     self:checkpointLoadout(pawn,self.slot)
                     self:record(pawn, sample, now, "failure")
-                    self.startedAt, self.reloadAt = nil, realNow + 1.5
+                    schedulePlayerRetry(self, pawn, realNow + 1.5, "玩家阵亡，正在重置挑战")
                 end
             end
             return
@@ -1972,12 +2034,14 @@ function Challenge:tick(gameplay, system, pawn, now)
     if pawn:GetAddress() ~= self.pawnAddress then
         self:checkpointLoadout(pawn,self.slot)
         if self.startedAt then self:record(pawn, self.observer:read(now), now, "failure") end
-        self.startedAt, self.reloadAt = nil, realNow
-        self.status, self.message = "resetting", "玩家已重生，正在重置挑战"
+        schedulePlayerRetry(self, pawn, realNow, "玩家已重生，正在重置挑战")
         return
     end
     if self.palace then
-        self.palace:engage(self, pawn, realNow, now)
+        if self.palace:engage(self, pawn, realNow, now) == false then
+            if self.observer then self.observer:read(now) end
+            return
+        end
         self.palace:keepArenaTargets(self, gameplay, pawn, realNow)
     end
     local aiEnabled = not self.practice or self.practice.state.ai
@@ -2023,11 +2087,16 @@ function Challenge:tick(gameplay, system, pawn, now)
         -- recruit the other current members. A verified remote pull uses the
         -- original timing branch below, never a separately restarted clock.
         local living = self.observer:livingGroup()
-        if #living > 1 then
+        if #living > 1 or (#living == 1 and self.groupAggro) then
             local enabled = not (self.practice and self.practice.state.ai == false)
-            self.groupAggro = EncounterEngage.linkGroup(pawn, living, self.groupAggro, realNow,
+            local group, complete = EncounterEngage.linkGroup(pawn, living, self.groupAggro, realNow,
                 enabled, sample.engaged == true)
-            if enabled and self.groupAggro and self.groupAggro.triggered then self.awake = true end
+            local triggered = group and group.triggered
+            if enabled and triggered then self.awake = true end
+            -- A final survivor only needs the pending group handoff. Native
+            -- AI owns the fight again once that handoff has settled.
+            self.groupAggro = group
+            if #living == 1 and (complete or not triggered) then self.groupAggro = nil end
         else
             self.groupAggro = nil
         end
@@ -2054,9 +2123,7 @@ function Challenge:tick(gameplay, system, pawn, now)
         if self.palace then self.palace:finish(self, now, "failure", realNow); return end
         self:checkpointLoadout(pawn,self.slot)
         self:record(pawn, sample, now, "failure")
-        self.startedAt = nil
-        self.reloadAt = realNow + 1.5
-        self.status, self.message = "resetting", "玩家阵亡，正在重置挑战"
+        schedulePlayerRetry(self, pawn, realNow + 1.5, "玩家阵亡，正在重置挑战")
         return
     end
     if self.palace then

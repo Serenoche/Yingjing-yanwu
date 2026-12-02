@@ -28,7 +28,7 @@ local function load(path, class)
 end
 
 function Backdrop.new(pawn, camera, identity)
-    local directory = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]+$"), "找不到血宫定格背景目录")
+    local directory = assert(require("PBZRuntimePath").source(debug.getinfo(1, "S").source):match("^@(.*)[/\\][^/\\]+$"), "找不到血宫定格背景目录")
     local renderer = checked(StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary"), "Texture2D")
     local materials = checked(StaticFindObject("/Script/Engine.Default__KismetMaterialLibrary"), "MaterialInstanceDynamic")
     local viewport = checked(StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"), "WidgetLayoutLibrary")

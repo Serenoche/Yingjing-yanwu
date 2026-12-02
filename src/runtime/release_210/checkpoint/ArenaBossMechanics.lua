@@ -8,11 +8,15 @@ Session.__index = Session
 local DUYAN = "BP_Monster_DuYanBoss"
 local SCAVENGER = "BP_Monster_Scavenger"
 local LEIDANG = "BP_Monster_LeiDang_P2"
+local YUBI = "BP_Monster_YuBi"
 local DUYAN_ROOT = "/PBZCombatAsset/ActorData/Mobs/059_DuYan/"
+local YUBI_SNAP = "/PBZCombatAsset/ActorData/Mobs/YuBi/BP_YuBi_SnapPoint.BP_YuBi_SnapPoint_C"
 local SPAWNER = "/SGameAI/Tools/Spawner/BP_AISpawner.BP_AISpawner_C"
 local MATH = "/Script/Engine.Default__KismetMathLibrary"
 local ACTORS = "/Script/SGameAI.Default__SGameAIFunctionLibrary"
 local POST = "/Script/Engine.PostProcessVolume"
+local SUBSYSTEMS = "/Script/Engine.Default__SubsystemBlueprintLibrary"
+local TARGETING = "/Script/SGameCombatSystem.TargetingWorldSubsystem"
 local ONE = { X = 1, Y = 1, Z = 1 }
 local FLAT = { Pitch = 0, Yaw = 0, Roll = 0 }
 
@@ -21,6 +25,8 @@ local duyanMarkers = {
 }
 local duyanPattern = { {0,0}, {-1350,-1050}, {1350,-1050}, {1350,1050}, {-1350,1050} }
 local postTags = { [SCAVENGER] = "Scavenger_P2_Post", [DUYAN] = "DuYanP2" }
+-- A clear patch of the night arena with room for the original wind ring.
+local yuBiNightCenter = { X = -192908, Y = -116699, Z = 4499908 }
 
 local function valid(object)
     return object and type(object.IsValid) == "function" and object:IsValid()
@@ -82,6 +88,33 @@ function Session:marker(class, point, facing, snap)
     if snap then assert(valid(actor.Arrow), "独眼弓客定位点缺少原版箭头组件") end
 end
 
+function Session:yuBiMarker(class, point)
+    local subsystem = required(SUBSYSTEMS):GetWorldSubsystem(self.pawn, required(TARGETING))
+    assert(valid(subsystem), "玉璧定位点的目标子系统未就绪")
+    local marker = self:spawn(class, point, FLAT)
+    -- The original Blueprint registers during BeginPlay and unregisters on EndPlay.
+    local targets = { self.pawn, self.pawn }
+    subsystem:GetTargetsByTag({ TagName = FName("Targeting.Target.YuBi.SnapPoint") }, true, targets)
+    for _, reference in ipairs(targets) do
+        local target = valid(reference) and reference or reference:get()
+        if same(target, marker) then return end
+    end
+    error("玉璧转阶段定位点未完成原版注册")
+end
+
+local function newSession(pawn, gameplay, world, created)
+    return setmetatable({ pawn = pawn, world = world, gameplay = gameplay,
+        math = required(MATH), actors = required(ACTORS), created = created or {},
+        borrowed = {}, posts = {}, leiDangSpawns = {} }, Session)
+end
+
+function Mechanics.prepareYuBiMarker(pawn, gameplay, world, point, created)
+    local class, reason = SpawnClass.resolve(YUBI_SNAP)
+    if not valid(class) then return false, reason or "等待玉璧转阶段定位点类" end
+    newSession(pawn, gameplay, world, created):yuBiMarker(class, point)
+    return true
+end
+
 function Session:postProcess(id, center)
     local tag, postClass = FName(postTags[id]), required(POST)
     local actors = {}
@@ -128,6 +161,18 @@ function Session:bind(actor, member, ground, facing)
     actor:OnSpawnFromSpawner(origin)
     assert(same(actor:GetAISpawner(), origin), "雷当二阶段落点未完成原版绑定")
     origin:SetOwner(actor)
+    self.leiDangSpawns[actor:GetAddress()] = origin
+end
+
+function Session:finishBoss(actor)
+    local address = actor:GetAddress()
+    local origin = self.leiDangSpawns[address]
+    if not origin then return end
+    assert(same(actor:GetAISpawner(), origin), "雷当二阶段生成后丢失回落点绑定")
+    -- BeginPlay defers target registration when it finds a BP_AISpawner.
+    actor:CompleteSpawnAI_Event(actor)
+    self.leiDangSpawns[address] = nil
+    log("LeiDang P2 spawn callback completed scene=" .. self.scene.id)
 end
 
 function Session:close()
@@ -178,10 +223,13 @@ function Mechanics.closeFor(run)
 end
 
 function Mechanics.new(pawn, gameplay, system, scene, stage)
-    if not scene.portableBossMechanics then return end
     local members = {}
-    for _, member in ipairs(stage.members) do members[member.id] = true end
-    if not (members[DUYAN] or members[SCAVENGER] or members[LEIDANG]) then return end
+    for _, member in ipairs(stage.members) do
+        if scene.portableBossMechanics or member.id == YUBI then members[member.id] = true end
+    end
+    -- The schoolyard has its own marker. Other selectable arenas include solo-only scenes.
+    local yuBi = members[YUBI] and scene.edgeProtection and scene.id ~= "zhengdaodaying_yubi"
+    if not (yuBi or members[DUYAN] or members[SCAVENGER] or members[LEIDANG]) then return end
     local world = SceneArena.runtimeWorld(pawn)
     if not valid(world) then return nil, "等待首领场景机制所在世界" end
 
@@ -205,11 +253,22 @@ function Mechanics.new(pawn, gameplay, system, scene, stage)
         if not landing then return nil, "等待雷当二阶段的回落地面" end
         leiDangGround = landing[1]
     end
-    local session = setmetatable({ pawn = pawn, world = world, gameplay = gameplay, scene = scene, system = system,
-        math = required(MATH), actors = required(ACTORS), created = {}, borrowed = {}, posts = {},
-        spawnerClass = spawnerClass, leiDangGround = leiDangGround }, Session)
+    local yuBiClass, yuBiGround
+    if yuBi then
+        local why
+        yuBiClass, why = SpawnClass.resolve(YUBI_SNAP)
+        if not valid(yuBiClass) then return nil, why end
+        local preferred = scene.id == "night" and yuBiNightCenter or nil
+        local landing = Terrain.place(pawn, system, scene, { {0,0} }, preferred)
+        if not landing then return nil, "等待玉璧转阶段定位点的可达地面" end
+        yuBiGround = landing[1]
+    end
+    local session = newSession(pawn, gameplay, world)
+    session.scene, session.system = scene, system
+    session.spawnerClass, session.leiDangGround = spawnerClass, leiDangGround
     local ok, why = pcall(function()
         for index, class in ipairs(classes) do session:marker(class, points[index], facing, index == 1) end
+        if yuBiClass then session:yuBiMarker(yuBiClass, yuBiGround) end
     end)
     if not ok then
         session:close()

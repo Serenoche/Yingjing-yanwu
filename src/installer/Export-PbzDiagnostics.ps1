@@ -358,6 +358,8 @@ function Export-PbzDiagnostics([string] $GameExe,[string] $OutputDirectory = '',
         $report.installIssue = @{ action=$script:pbzLastInstallerIssue.Action;
             code=$script:pbzLastInstallerIssue.code; stage=$script:pbzLastInstallerIssue.stage;
             nativeCode=$script:pbzLastInstallerIssue.nativeCode; rollback=$script:pbzLastInstallerIssue.rollback;
+            accessCheck=$script:pbzLastInstallerIssue.accessCheck; exceptionType=$script:pbzLastInstallerIssue.exceptionType;
+            hResult=$script:pbzLastInstallerIssue.hResult; exceptionWin32Code=$script:pbzLastInstallerIssue.exceptionWin32Code;
             target=(Protect-PbzDiagnosticText $script:pbzLastInstallerIssue.target $layout.InstallRoot $layout.EntryRoot);
             error=(Protect-PbzDiagnosticText $script:pbzLastInstallerIssue.Error $layout.InstallRoot $layout.EntryRoot) }
     }

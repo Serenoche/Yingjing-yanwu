@@ -377,6 +377,10 @@ function Signals.new(pawn, boss, telemetryCsvPath)
     return Signals.newEncounter(pawn, { boss }, telemetryCsvPath)
 end
 
+function Observer:playerDead()
+    return isDead(self.pawn, self.deadTag)
+end
+
 function Observer:setBosses(bosses, finalStage)
     assert(not self.closed and worldAddress(self.pawn) == self.world, "challenge observer is unavailable")
     assert(type(bosses) == "table" and #bosses > 0, "challenge phase has no actors")
@@ -424,7 +428,7 @@ function Observer:read(now)
     assert(worldAddress(self.pawn) == self.world, "challenge player left the recorded world")
     if finite(now) then self.lastNow = now end
     local playerHp, playerMax = health(self.pawn)
-    local playerDead = isDead(self.pawn, self.deadTag)
+    local playerDead = self:playerDead()
     local canObserveTelemetry = self.csvPath and valid(self.telemetry)
     local bossMissing, activeSession, dueFinal = false, false, false
     for _, record in ipairs(self.currentRecords) do

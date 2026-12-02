@@ -1,0 +1,11 @@
+《影之刃零》UE4SS 4.0.0 兼容内测 R1
+
+适用于 Steam CL-304629（Steam build 26936481）和原版 UE4SS 4.0.0（30afe5ff）。
+
+1. 完全退出游戏。把这个 ZIP 完整解压到独立文件夹。
+2. 双击「安装兼容补丁.cmd」，选择游戏目录 platform\steam\PBZ.exe。
+3. 保持复现上一轮闪退时的 MOD 配置，从 Steam 启动，按同样的步骤复测。正常启动时，UE4SS 日志仍显示 v4.0.0（30afe5ff）。
+4. 如果继续闪退，重启游戏前复制本次 ue4ss\UE4SS.log，并连同新转储和最后一步操作一起发回。
+5. 还原时先退出游戏，然后双击「还原原版UE4SS.cmd」，选择同一个 PBZ.exe。
+
+工具只更新 platform\steam\ue4ss\UE4SS.dll，并在同目录保留 UE4SS.dll.pbz-frame-r1.original 备份。内测补丁让命中崩溃条件的调用沿用游戏传入的蓝图执行帧。这条调用上的 UE4SS 前置和后置回调会被跳过，相关 MOD 的这一项回调效果可能暂时缺失。

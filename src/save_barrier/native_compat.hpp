@@ -1,5 +1,6 @@
 #pragma once
 #include "patch_transaction.hpp"
+#include "../common/pe_layout.hpp"
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
@@ -37,19 +38,19 @@ template<typename Read> bool image_headers(std::uintptr_t base,Read read,Image& 
     if(!base || base>std::numeric_limits<std::uintptr_t>::max()-1024*1024)return false;
     IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};
     if(!read(base,&dos,sizeof(dos)) || dos.e_magic!=IMAGE_DOS_SIGNATURE || dos.e_lfanew<64 || dos.e_lfanew>1024*1024
-        || !read(base+static_cast<std::uintptr_t>(dos.e_lfanew),&nt,sizeof(nt))
+        || !read(base+static_cast<std::uintptr_t>(dos.e_lfanew),&nt,pbz_pe::header_prefix)
         || nt.Signature!=IMAGE_NT_SIGNATURE || nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64
-        || nt.FileHeader.SizeOfOptionalHeader!=sizeof(IMAGE_OPTIONAL_HEADER64)
-        || nt.OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt.OptionalHeader.NumberOfRvaAndSizes!=16
-        || nt.FileHeader.NumberOfSections<1 || nt.FileHeader.NumberOfSections>96
+        || nt.OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC
         || nt.OptionalHeader.SizeOfImage<4096 || nt.OptionalHeader.SizeOfImage>0x80000000u
         || base>std::numeric_limits<std::uintptr_t>::max()-nt.OptionalHeader.SizeOfImage)return false;
-    const auto table=static_cast<std::uint32_t>(dos.e_lfanew)+static_cast<std::uint32_t>(sizeof(nt));
-    const auto table_size=static_cast<std::uint32_t>(nt.FileHeader.NumberOfSections)*static_cast<std::uint32_t>(sizeof(IMAGE_SECTION_HEADER));
-    if(nt.OptionalHeader.SizeOfHeaders<table || table_size>nt.OptionalHeader.SizeOfHeaders-table
-        || nt.OptionalHeader.SizeOfHeaders>1024*1024 || nt.OptionalHeader.SizeOfHeaders>nt.OptionalHeader.SizeOfImage)return false;
+    pbz_pe::SectionTable table;
+    if(!pbz_pe::section_table(nt,static_cast<std::uint32_t>(dos.e_lfanew),table)
+        || nt.OptionalHeader.SizeOfHeaders>1024*1024 || nt.OptionalHeader.SizeOfHeaders>nt.OptionalHeader.SizeOfImage
+        || table.bytes>nt.OptionalHeader.SizeOfImage-table.offset)return false;
     std::vector<IMAGE_SECTION_HEADER> headers(nt.FileHeader.NumberOfSections);
-    if(!read(base+table,headers.data(),table_size))return false;
+    if(!read(base+table.offset,headers.data(),table.readable))return false;
+    // Use the final range for overlap checks without trusting its access flags.
+    if(table.clipped())headers.back().Characteristics=0;
     Image image;image.base=base;image.size=nt.OptionalHeader.SizeOfImage;
     image.timestamp=nt.FileHeader.TimeDateStamp;image.preferred_base=nt.OptionalHeader.ImageBase;
     for(const auto& header:headers) {

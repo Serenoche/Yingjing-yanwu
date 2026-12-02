@@ -5,6 +5,7 @@ LICENSE text eol=lf
 *.py text eol=lf
 *.json text eol=lf
 *.cpp text eol=lf
+*.asm text eol=lf
 *.hpp text eol=lf
 *.cs text eol=lf
 *.txt text eol=lf

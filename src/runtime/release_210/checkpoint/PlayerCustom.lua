@@ -235,7 +235,7 @@ end
 
 local function preferencePath()
     if configuredPath then return configuredPath end
-    local source = debug.getinfo(1, "S").source
+    local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
     local dir = source:sub(1, 1) == "@" and source:sub(2):match("^(.*)[/\\][^/\\]+$")
     return dir and dir .. "/PlayerCustomPreferences.tsv" or nil
 end

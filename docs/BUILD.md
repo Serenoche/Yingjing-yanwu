@@ -71,7 +71,7 @@ python tools/build.py installer
 python tools/build.py installer --csc "C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 ```
 
-编译产生 `build/installer/影境演武安装器.exe` 并复制相邻 PS/CMD 源脚本，**不会启动 GUI，也不会执行安装**。使用发行包无需 Python、Node 或另行提供 Oodle；UE4SS 加载器及原游戏仍可能要求其对应 VC++ 运行库，本项目原生组件用静态 CRT。
+构建生成 `build/installer/影境演武安装器.exe`、预编译的 `PBZFileAccessProbe.dll` 及其 SHA-256 文件，并复制相邻的 PowerShell 和 CMD 脚本。发行组装会核对探针指纹，并将探针与校验文件一同放入 `IntegratedMenu`。安装器运行时直接加载探针。构建全程不启动 GUI 或执行安装。使用发行包无需 Python、Node 或另行提供 Oodle。UE4SS 加载器及原游戏仍可能要求其对应 VC++ 运行库，本项目原生组件用静态 CRT。
 
 安装包以 `NativeEnemyRuntime/Payload` 装配共用加载器，以 `NativeEnemyRuntime/CheckpointPayload` 装配原版存点运行时。安装器只在用户选择安装或卸载时写入游戏，并在游戏运行时拒绝修改。
 
@@ -87,9 +87,9 @@ python tools/data/test_generate_runtime_data.py
 
 前一条只写 `src/runtime/Scripts` 内四个生成文件，包含测试场杂兵名单。`--check` 只比较。更多约束见 [数据生成器说明](../tools/data/README.md)。
 
-## 2.1.0 运行时暂存
+## 2.1.x 运行时暂存
 
-[发行配置](../RELEASE_PROFILE.json)指定 2.1.0 运行时清单。暂存按清单校验原版存点 Lua、预设和本地素材，并写入一个新目录。
+[发行配置](../RELEASE_PROFILE.json)指定当前版本和运行时清单。暂存按清单校验原版存点 Lua、预设和本地素材，并写入一个新目录。
 
 在仓库根目录运行以下命令。`--base-release` 指向已解压的基础发行目录。
 
@@ -106,7 +106,7 @@ python tools/assemble_checkpoint_210.py --base "local-inputs/YingjingYanwu-2.0.3
   --stage build/checkpoint-210 --native build/checkpoint --installer build/installer --output dist/yingjing-yanwu-210
 ```
 
-原生组件同时装配参考版和旧 Steam 301524 的存点解析接口。组装器核对组件与预设指纹，在 `CheckpointPayloadHashes.json` 记录 52 个可用槽、8 个保留槽和 52 图准入信息。旧 Steam 通过游戏指纹、地图索引及存点解析检查后可使用同一套 52 图玩法。Epic 参考构建还需通过基础接口和地图索引指纹检查。
+原生组件装配参考版、旧 Steam 301524 和 Steam 304629 的存点解析接口，并编译自订压力组件。组装器核对组件与预设指纹，在 `CheckpointPayloadHashes.json` 记录 52 个可用槽、8 个保留槽和 52 图准入信息。Steam 304629 由只读检查工具核对原生接口，再核对该构建的两个地图索引。Epic 参考构建继续使用基础接口和参考地图索引检查。
 
 `python tools/build.py native --component pressure` 和 `--component path-identity` 可单独编译自订压力模块和目录联接校验模块。完整组装所需输入见 [本地构建输入](LOCAL_INPUTS.md)。
 

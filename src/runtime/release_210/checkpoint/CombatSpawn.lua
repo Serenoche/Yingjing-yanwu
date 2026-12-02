@@ -1,11 +1,24 @@
 local ArenaEvents = require("MeiGuHuOriginalEvents")
 local CombatSpawn = {}
 local LEVELS_PER_CYCLE = 25
+local STORY_FLOW_CLASS = "/Script/ProjectPBZ.PBZFlowComponent"
+local PENDING = 0x08023600
 
 local BOMB_MESHES = { M087 = "BombMan", M088 = "BombMan_Bing", M089 = "BombMan_Du" }
 
 local function valid(object)
-    return object ~= nil and object:IsValid()
+    local kind = type(object)
+    return (kind == "table" or kind == "userdata") and type(object.IsValid) == "function" and object:IsValid()
+end
+
+local function flowObject(value)
+    local kind = type(value)
+    if (kind == "table" or kind == "userdata") and type(value.IsValid) ~= "function" and type(value.get) == "function" then
+        local ok, object = pcall(value.get, value)
+        if not ok then return end
+        value = object
+    end
+    if valid(value) then return value end
 end
 
 local function required(path)
@@ -53,12 +66,26 @@ function CombatSpawn.class(path)
 end
 
 function CombatSpawn.clearStoryFlow(actor)
-    if not valid(actor) then return end
-    local readable, flow = pcall(function() return actor.BP_PBZFlowComponent end)
-    if not readable or not valid(flow) then return end
-    flow.bAutoStartRootFlow = false
-    if valid(flow.RootFlow) and valid(flow:GetRootFlowInstance()) then flow:FinishRootFlow(flow.RootFlow, 1) end
-    flow:PBZUnregister()
+    if not valid(actor) or actor:IsActorBeingDestroyed() then return end
+    local flowClass = StaticFindObject(STORY_FLOW_CLASS)
+    if not valid(flowClass) then return end
+    -- Enumerate owned components to avoid dereferencing the Blueprint field during teardown.
+    -- Unwrap array elements before reflected component calls can reuse the return storage.
+    local flows = {}
+    for _, reference in ipairs(actor:K2_GetComponentsByClass(flowClass) or {}) do
+        local flow = flowObject(reference)
+        if flow then flows[#flows + 1] = flow end
+    end
+    for _, flow in ipairs(flows) do
+        if valid(flow) and not flow:HasAnyFlags(PENDING) then
+            flow.bAutoStartRootFlow = false
+            if flowObject(flow:GetRootFlowInstance()) then
+                local root = flowObject(flow.RootFlow)
+                if root then flow:FinishRootFlow(root, 1) end
+            end
+            flow:PBZUnregister()
+        end
+    end
 end
 
 function CombatSpawn.prepareMobAppearance(actor, id)

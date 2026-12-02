@@ -4,6 +4,7 @@ local Items = require("ArenaItems")
 local clock = os.clock
 local FLOW = "/Script/ProjectPBZ.PBZFlowComponent:"
 local SYSTEM = "/Script/Engine.Default__KismetSystemLibrary"
+local MELODIOUS_BELL = "/Game/PBZContent/Blueprint/Item/BP_MelodiousBell.BP_MelodiousBell_C"
 local PERFORMANCE_FLAG = "-PBZArenaPerf"
 local PENDING = 0x08023600
 local STORY_CLASSES = {
@@ -114,12 +115,44 @@ local function disableOverlap(component)
     trigger:SetCollisionEnabled(0)
 end
 
+local function hideRetiredBell(actor)
+    if not actor.bHidden then actor:SetActorHiddenInGame(true) end
+    if actor:GetActorEnableCollision() then actor:SetActorEnableCollision(false) end
+    if actor:IsActorTickEnabled() then actor:SetActorTickEnabled(false) end
+end
+
+local function maintainRetiredBell(tx, bell)
+    local address = bell:GetAddress()
+    local first = tx.retiredBellAddress ~= address
+    local visible = not bell.bHidden
+    hideRetiredBell(bell)
+    local interaction = unwrap(bell.InteractionComp)
+    if interaction and (first or interaction:GetCollisionEnabled() ~= 0) then disableOverlap(interaction) end
+    -- The wooden frame is a child actor with its own visibility and collision.
+    local component = unwrap(bell.ChildActor)
+    local frame = component and unwrap(component.ChildActor)
+    if frame and inState(tx, frame, true) then hideRetiredBell(frame) end
+    tx.retiredBellActor, tx.retiredBellAddress = bell, address
+    if first then
+        log("STORY_BELL_HIDDEN id=" .. tx.retiredBellId .. " actor=" .. name(bell:GetFName()))
+    elseif visible then
+        count(tx, "story_bell_rehidden")
+        if tx.counts.story_bell_rehidden == 1 then log("STORY_BELL_REHIDDEN id=" .. tx.retiredBellId) end
+    end
+end
+
 local function classify(actor, tx)
     local class = actor:GetClass()
     local address = class:GetAddress()
     local entry = tx.classes[address]
     if entry ~= nil then return entry end
     local short = name(class:GetFName())
+    -- The player's native Hun clone is a combat effect. Its teardown belongs
+    -- to the summoning ability, so it must never hold the story-pawn purge.
+    if short == "BP_Monster_Hun_Summon_Double_C" then
+        tx.classes[address] = false
+        return false
+    end
     -- Items only use native actor flags here. Blueprint interaction fields
     -- can be unresolved during BeginPlay.
     if Items.classCategory(class, short) then
@@ -177,6 +210,12 @@ end
 function Guard.ownsArenaPawn(actor)
     local tx = session
     return tx and retained(tx, actor) and inState(tx, actor, true) or false
+end
+
+local function playerSummon(tx, actor)
+    if not tx.arrived then return false end
+    local instigator = unwrap(actor.Instigator)
+    return instigator and instigator:IsPlayerControlled() and inState(tx, instigator, true)
 end
 
 local function arenaHorse(tx, horse)
@@ -378,7 +417,10 @@ local function filterActor(actor, tx, after)
     end
     if kind == "npc" or kind == "authored_pawn" then
         if retained(tx, actor) or actor:IsPlayerControlled() then return end
-        if (entry.className == "BP_Monster_Horse_JingYe_C" and arenaHorse(tx, actor))
+        -- Native summons carry their creator even when the ability hook has
+        -- not retained them. Keep them before any story-pawn mutations.
+        if playerSummon(tx, actor)
+            or (entry.className == "BP_Monster_Horse_JingYe_C" and arenaHorse(tx, actor))
             or nativeSquadSummon(tx, actor, entry.className) then
             Guard.allowArenaPawn(actor)
             return
@@ -398,6 +440,9 @@ local function filterActor(actor, tx, after)
             tx.pawns[address] = actor
         end
         return
+    end
+    if kind == "bell" and tx.retiredBellId and name(actor.BellID) == tx.retiredBellId then
+        if after then maintainRetiredBell(tx, actor) else hideRetiredBell(actor) end
     end
     if kind == "bell" and (tx.retiredBell or tx.retiredBells) then
         local key = name(actor:GetFName())
@@ -553,6 +598,8 @@ local function registerHooks()
 end
 
 function Guard.arm(context, policy, arenaBell, scene)
+    assert(not scene or not scene.retiredBellId or scene.retiredBellId ~= scene.bellSaveId,
+        "原版剧情铃与演武入口铃的 BellID 相同")
     if policy ~= "stock" then
         local installedOk, why = pcall(registerHooks)
         if not installedOk then log("ERROR hook_setup " .. tostring(why)); error(why, 0) end
@@ -581,6 +628,7 @@ function Guard.arm(context, policy, arenaBell, scene)
     end
     session = { previousWorld = valid(before) and before:GetAddress() or nil, pendingTravel = true,
         pawns = pawns, pawnClass = pawnClass, retained = retainedPawns, retiredBell = scene and scene.retiredBell,
+        retiredBellId = scene and scene.retiredBellId, nextRetiredBellCheck = 0,
         muteLionCinematics = scene and map == "PBZ_Houjie_WP" and scene.id:match("^pangzhen_") ~= nil,
         blockedTraversal = scene and scene.blockedTraversal, traversalWidgetClass = traversalWidgetClass,
         blockedWharf = blockedWharf,
@@ -717,6 +765,34 @@ function Guard.allowCreatedBell(actor)
     assert(tx.canCreateBell and tx.world and inState(tx, actor, true)
         and name(actor.BellID) == tx.bellId, "invalid trial bell")
     tx.ownedBell = actor:GetAddress()
+end
+
+function Guard.updateRetiredBell(gameplay, pawn, world, now)
+    local tx = session
+    if not tx or not tx.retiredBellId or tx.world ~= world:GetAddress() or now < tx.nextRetiredBellCheck then return end
+    tx.nextRetiredBellCheck = now + 0.25
+    local ok, why = pcall(function()
+        local bell = tx.retiredBellActor
+        if inState(tx, bell, true) and name(bell.BellID) == tx.retiredBellId then
+            maintainRetiredBell(tx, bell)
+            return
+        end
+        tx.retiredBellActor, tx.retiredBellAddress = nil, nil
+        local class = StaticFindObject(MELODIOUS_BELL)
+        if valid(class) then
+            local actors = {}
+            gameplay:GetAllActorsOfClass(pawn, class, actors)
+            for _, value in ipairs(actors) do
+                local actor = unwrap(value)
+                if inState(tx, actor, true) and name(actor.BellID) == tx.retiredBellId then
+                    maintainRetiredBell(tx, actor)
+                    return
+                end
+            end
+        end
+        tx.nextRetiredBellCheck = now + 0.5
+    end)
+    if not ok then fail(tx, "story_bell_update", why) end
 end
 
 function Guard.mark(phase)

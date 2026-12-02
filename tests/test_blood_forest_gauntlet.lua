@@ -1,4 +1,4 @@
--- Run against the staged 2.1.0 checkpoint scripts with TEST_ROOT set.
+-- Use a fresh TEST_ROOT containing a ChallengeReports directory.
 local nextAddress, clock = 0, 0
 local function object(fields)
     fields = fields or {}
@@ -10,6 +10,7 @@ local function object(fields)
 end
 
 local world = object()
+local storyFlowClass = object()
 local facing = { Pitch = 0, Yaw = 0, Roll = 0 }
 local classes, actors, ready = {}, {}, {}
 local rejectedClass
@@ -30,6 +31,16 @@ local function actor(kind, name, position)
     function value:GetOwner() return self.owner end
     function value:HasAnyFlags() return false end
     function value:IsActorBeingDestroyed() return self.destroyed == true end
+    value.storyFlow = object({
+        bAutoStartRootFlow = true,
+        HasAnyFlags = function() return false end,
+        GetRootFlowInstance = function() end,
+        PBZUnregister = function(self) self.unregistered = true end,
+    })
+    function value:K2_GetComponentsByClass(componentClass)
+        if componentClass ~= storyFlowClass then return {} end
+        return { { get = function() return self.storyFlow end } }
+    end
     function value:K2_GetActorLocation() return self.position end
     function value:K2_GetActorRotation() return facing end
     function value:K2_DestroyActor() self.destroyed = true end
@@ -72,6 +83,7 @@ local engine = {
     ["/Script/Engine.ObjectLibrary"] = object(),
     ["/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary"] = native,
     ["/Script/ProjectPBZ.Default__PBZAbilityBlueprintLibrary"] = object(),
+    ["/Script/ProjectPBZ.PBZFlowComponent"] = storyFlowClass,
     ["/Script/Engine.Default__SubsystemBlueprintLibrary"] = object({ GetWorldSubsystem = function() return backpack end }),
     ["/Script/ProjectPBZ.PBZBackPackSubsystem"] = object(),
     ["/Script/Engine.Default__KismetMathLibrary"] = object({
@@ -141,6 +153,7 @@ package.loaded.SpawnClass = { resolve = resolve,
 end }
 package.loaded.AsyncClassLoad = { request = function() end }
 package.loaded.CombatSpawn = {
+    clearStoryFlow = require("CombatSpawn").clearStoryFlow,
     finish = function(_, _, value, transform) value.position = transform.position; return value, 25 end,
     challengeAI = function() end,
 }
@@ -232,6 +245,7 @@ local function runGauntlet(sceneId, entryId, mode, phaseTwoCount, losePhaseTwo)
     assert(run:spawnStage(gameplay, system, pawn), run.spawnWaitReason)
     local first = run.boss
     assert(#run.bosses == 1)
+    assert(first.storyFlow.unregistered and first.storyFlow.bAutoStartRootFlow == false)
     run.pawnAddress, run.startedAt, run.awake, run.status = pawn:GetAddress(), 20, true, "combat"
     run.observer = Signals.newEncounter(pawn, run.bosses, nil, false)
     first.engaged = true
@@ -338,3 +352,26 @@ runGauntlet("forest_silk_tree", "gauntlet_chilian", "challenge", 1)
 runGauntlet("forest_silk_tree_yucong", "gauntlet_yucong", "challenge", 3)
 runGauntlet("forest_silk_tree_yucong", "gauntlet_yucong", "practice", 3)
 runGauntlet("forest_silk_tree", "gauntlet_chilian", "challenge", 1, true)
+
+local LionArena = require("LionArena")
+local poleAreaOpened, poleAreaClosed = 0, 0
+LionArena.new = function(player, scene)
+    assert(player == pawn and scene.id == "pangzhen_lion")
+    poleAreaOpened = poleAreaOpened + 1
+    return { close = function() poleAreaClosed = poleAreaClosed + 1 end, update = function() return true end }
+end
+
+local firstLion = assert(Catalog.resolve("BP_Monster_LionDancer"))
+local lionScene = Scenes.get("pangzhen_lion")
+pawn.position, pawn.engaged = lionScene.entryGround, false
+local lionPractice = Challenge.new(firstLion, 0, TEST_ROOT, 0, nil, {
+    resetSlot = lionScene.checkpointSlot, sceneId = lionScene.id, mode = "practice",
+})
+lionPractice.difficulty = { update = function() return true end }
+assert(lionPractice:spawnStage(gameplay, system, pawn), lionPractice.spawnWaitReason)
+assert(lionPractice.boss.kind == class(firstLion.stages[1].members[1].classPath) and poleAreaOpened == 0)
+lionPractice:clearStage()
+assert(not package.loaded.LionOverheat, "Lion practice must use the standard combat spawn without a private overheat spawner")
+
+runGauntlet("pangzhen_lion", "gauntlet_liondancer", "practice", 1)
+assert(poleAreaOpened == 1 and poleAreaClosed == 1, "The second stage must create and close its original pole area")

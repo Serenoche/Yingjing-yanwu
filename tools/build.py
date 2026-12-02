@@ -16,6 +16,9 @@ JSON_SHA256 = "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6"
 GAME_SHA256 = "4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423"
 RUNTIME_DATA = ("BossCatalog.lua", "GeneratedEncounterCatalog.lua",
                 "GeneratedArenaScenes.lua", "TrainingMobCatalog.lua", "NativeUiAssetsData.lua")
+INSTALLER_PROBE_SOURCE = ROOT / "src/installer/FileAccessProbe.cs"
+INSTALLER_PROBE_DLL = "PBZFileAccessProbe.dll"
+INSTALLER_PROBE_HASH = "PBZFileAccessProbe.sha256"
 
 
 def sha256(path: Path) -> str:
@@ -24,6 +27,14 @@ def sha256(path: Path) -> str:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def verify_installer_probe(probe: bytes, sidecar: bytes, build: dict) -> None:
+    digest = hashlib.sha256(probe).hexdigest()
+    if (build.get("fileAccessProbeSha256") != digest
+            or build.get("fileAccessProbeSourceSha256") != sha256(INSTALLER_PROBE_SOURCE)
+            or sidecar != (digest + "\n").encode("ascii")):
+        raise ValueError("Installer file access probe build metadata/checksum is invalid. Rebuild the installer.")
 
 
 def preset_digest(path: Path, count: int) -> str:
@@ -87,6 +98,14 @@ def run(command: list[str], output: Path, env: dict[str, str] | None = None) -> 
     subprocess.run(command, cwd=output, env=env, check=True)
 
 
+def compile_pressure(output: Path, compiler: str, env: dict[str, str]) -> Path:
+    target = output / "PBZDreamPressureNative.dll"
+    source = ROOT / "src/pressure/DreamPalacePressure.cpp"
+    run([compiler, "/nologo", "/std:c++20", "/W4", "/WX", "/O2", "/MT", "/utf-8",
+         "/LD", str(source), f"/Fe:{target.name}", "/link", "/Brepro", "kernel32.lib"], output, env)
+    return target
+
+
 def native(args: argparse.Namespace) -> None:
     if args.component == "checkpoint":
         from build_checkpoint_native import compile_native
@@ -130,10 +149,7 @@ def native(args: argparse.Namespace) -> None:
                     run([str(test)], output)
                 run([sys.executable, str(source / "tests/test_wrong_host.py"), "--dll", str(target)], output)
         elif part == "pressure":
-            target = output / "PBZDreamPressureNative.dll"
-            source = ROOT / "src/pressure/DreamPalacePressure.cpp"
-            run([compiler, "/nologo", "/std:c++20", "/W4", "/WX", "/O2", "/MT", "/utf-8",
-                 "/LD", str(source), f"/Fe:{target.name}", "/link", "/Brepro", "kernel32.lib"], output, env)
+            target = compile_pressure(output, compiler, env)
         elif part == "path-identity":
             source = ROOT / "src/save_barrier/PathIdentity.cpp"
             target = output / "PBZPathIdentity.dll"
@@ -178,10 +194,16 @@ def installer(args: argparse.Namespace) -> None:
     target = output / "影境演武安装器.exe"
     run([csc, "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
          "/reference:System.Windows.Forms.dll", "/out:" + str(target), str(source / "InstallerHost.cs")], output)
+    probe = output / INSTALLER_PROBE_DLL
+    run([csc, "/nologo", "/target:library", "/platform:anycpu", "/optimize+",
+         "/out:" + str(probe), str(INSTALLER_PROBE_SOURCE)], output)
+    probe_sha = sha256(probe)
+    (output / INSTALLER_PROBE_HASH).write_bytes((probe_sha + "\n").encode("ascii"))
     for pattern in ("*.ps1", "*.cmd", "EpicNativeRequirements.json"):
         for path in source.glob(pattern):
             shutil.copyfile(path, output / path.name)
     report = {"component": "installer-host", "file": target.name, "sha256": sha256(target),
+              "fileAccessProbeSha256": probe_sha, "fileAccessProbeSourceSha256": sha256(INSTALLER_PROBE_SOURCE),
               "completeRelease": False, "guiStarted": False, "runtimeProfile": "checkpoint-210"}
     (output / "InstallerBuild.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False))
@@ -203,6 +225,7 @@ def check(args: argparse.Namespace) -> None:
     report = {"version": profile["version"], "runtimeSourceChecksumsValid": True,
               "coreSourceReady": all((ROOT / "src" / path).is_file() for path in
                                     ("save_barrier/barrier.cpp", "installer/InstallerHost.cs",
+                                     "installer/FileAccessProbe.cs",
                                      "installer/EpicNativeCheck.ps1", "installer/EpicNativeRequirements.json")),
               "jsonHeaderChecksumValid": sha256(ROOT / "src/save_tool/vendor/json.hpp") == JSON_SHA256,
               "generatedRuntimeDataPresent": not missing_generated,
@@ -244,7 +267,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--legacy-presets", help="Optional read-only local eight-block bundle for legacy ownership migration")
     p.add_argument("--tests", action="store_true", help="Run synthetic native component tests")
     p.set_defaults(action=native)
-    p = sub.add_parser("installer", help="Compile host and copy its source scripts, without launching GUI")
+    p = sub.add_parser("installer", help="Compile host and permission probe, without launching GUI")
     p.add_argument("--csc")
     p.add_argument("--output", default=str(ROOT / "build"))
     p.set_defaults(action=installer)

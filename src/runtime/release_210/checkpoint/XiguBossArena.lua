@@ -435,7 +435,9 @@ local function prepare(tx, gameplay, system, pawn, controller, scene)
 end
 
 function Arena.getBell()
-    if session and session.ready and live(session.bell, session.world) then return session.bell end
+    if session and session.ready and not session.bellRebindWait and live(session.bell, session.world) then
+        return session.bell
+    end
 end
 
 function Arena.findBellWidgets(class, now)
@@ -465,6 +467,7 @@ function Arena.update(gameplay, system, pawn, controller, world, now, scene, all
             openedDoors = {} }
     end
     local tx = session
+    if scene.retiredBellId then Events.updateRetiredBell(gameplay, pawn, world, now) end
     if scene.blockedPortal then Events.updateBlockedPortal(world, pawn, now) end
     local isolated, reason = Events.flushArenaPawns(world, pawn)
     if not isolated then return nil, reason end
@@ -481,16 +484,20 @@ function Arena.update(gameplay, system, pawn, controller, world, now, scene, all
         local sealed, why = seal(tx, scene, now)
         if not sealed then return nil, why end
     end
-    if tx.ready and not live(tx.bell, world) then
+    if tx.ready and (tx.bellRebindWait or not live(tx.bell, world)) then
         if not scene.checkpointBell then tx.ready = nil
         elseif now >= tx.nextProbe and dist2(pawn:K2_GetActorLocation(), scene.anchor) < 2000^2 then
             tx.nextProbe = now + 0.65
             if tx.bellDestination then
                 local ok, bound, why = pcall(bindStockBell, tx, gameplay, pawn, scene)
-                if not ok or not bound then
+                if ok and bound then
+                    tx.bellRebindWait = nil
+                else
                     pcall(dropBell, tx)
-                    tx.ready = nil
-                    return nil, tostring(ok and why or bound)
+                    -- Bell streaming after entry must not block a pending stage reveal.
+                    local wait = tostring(ok and why or bound)
+                    if tx.bellRebindWait ~= wait then log("BELL rebind waiting=" .. wait) end
+                    tx.bellRebindWait = wait
                 end
             else
                 bindStockBell(tx, gameplay, pawn, scene)
@@ -508,7 +515,7 @@ function Arena.update(gameplay, system, pawn, controller, world, now, scene, all
         end
     end
     if not tx.ready then return nil, tx.reason or "等待" .. scene.name .. "战区" end
-    local sphere = live(tx.bell, world) and tx.bell.InteractionComp
+    local sphere = not tx.bellRebindWait and live(tx.bell, world) and tx.bell.InteractionComp
     if not valid(sphere) and not scene.checkpointBell then return nil, "门口铃铛交互组件已卸载" end
     if valid(sphere) and allowBell and scene.arenaOnlyBell
         and (not tx.bell.bActive or not tx.bell.bDisableTeleport or tx.bell.bTeleportOnBrokenBellLeave) then

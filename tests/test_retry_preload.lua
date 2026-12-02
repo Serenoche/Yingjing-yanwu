@@ -228,4 +228,50 @@ run.retryPreload.expires = -1
 Retry.expire(run)
 expectReferences()
 
+if CHECKPOINT_RUNTIME then
+    local arena = require("XiguBossArena")
+    local updateCombat = arena.updateCombat
+    for _, respawned in ipairs({ false, true }) do
+        run, pawn = setUp("challenge", "bell")
+        run.scene.runtimeModule = "XiguBossArena"
+        run.pawnAddress, run.startedAt = pawn:GetAddress(), time
+        run.awake, run.groupAggro, run.status, run.stageIndex = true, {}, "combat", 2
+        local dead, gateOpen, records, stopped = false, false, 0, false
+        run.observer = {
+            playerDead = function() return dead end,
+            read = function() return { playerDead = dead } end,
+            close = function() stopped = true end,
+        }
+        run.record = function(_, observedPawn, sample, _, result)
+            assert(observedPawn == active.pawn and result == "failure")
+            assert(respawned or sample.playerDead)
+            records = records + 1
+        end
+        arena.updateCombat = function(observedPawn, combat, scene)
+            assert(observedPawn == active.pawn and scene == run.scene and combat == false)
+            gateOpen = true
+        end
+        run:retryWhileSceneWaiting(gameplay, pawn, time)
+        assert(run.status == "combat" and run.groupAggro and not run.reloadAt and not gateOpen)
+
+        time = 2
+        if respawned then
+            active.pawn = pawnIn(active.instance)
+        else
+            dead = true
+        end
+        run:retryWhileSceneWaiting(gameplay, active.pawn, time)
+        assert(run.status == "resetting" and run.reloadAt == (respawned and 2 or 3.5))
+        assert(not run.awake and not run.groupAggro and gateOpen and records == 1)
+        run:retryWhileSceneWaiting(gameplay, active.pawn, time)
+        assert(records == 1)
+        if not respawned then
+            assert(run:updateMenuOnly(gameplay, system, active.pawn, 2) and not active.reloaded)
+            time = 3.5
+        end
+        assert(run:updateMenuOnly(gameplay, system, active.pawn, time) and active.reloaded and stopped)
+    end
+    arena.updateCombat = updateCombat
+end
+
 print("PASS challenge and practice retry from victory and bell, first-stage scope, async handoff, fallback and cleanup")

@@ -1,6 +1,5 @@
--- Portable ORIGINAL Lion pole area. All edits belong to this private attempt.
--- The native blueprint supplies pole planning/links, Jump input and the temporary
--- GA_StandingOnPole grant. No global class, player skill, map or save is patched.
+-- Use the authored Lion pole area where present. Portable arenas create their
+-- own copy of the native blueprint for pole planning, Jump input and standing.
 local SpawnClass = require("SpawnClass")
 local SceneArena = require("SceneArena")
 local Terrain = require("ArenaTerrain")
@@ -105,8 +104,8 @@ function Arena.required(stage)
 end
 
 function Session:identity()
-    return valid(self.area) and same(self.area:GetOwner(),self.pawn)
-        and inWorld(self.area,self.world) and inWorld(self.pawn,self.world)
+    return valid(self.area) and inWorld(self.area,self.world) and inWorld(self.pawn,self.world)
+        and (self.borrowed or same(self.area:GetOwner(),self.pawn))
 end
 
 function Session:collect()
@@ -133,6 +132,9 @@ end
 
 function Session:update(pawn,now)
     assert(not self.closed and same(pawn,self.pawn) and self:identity(),"舞狮机制区域已切换或失效")
+    -- The authored actor has its own overlap volume and handles pole/input
+    -- transitions through the stock callbacks.
+    if self.borrowed then return true end
     if now < (self.nextAt or 0) then return true end
     self.nextAt=now+0.25
     if now>=self.nextAreaCheck then
@@ -160,6 +162,13 @@ end
 function Session:close()
     if self.closed then return end
     if self:identity() then
+        if self.borrowed then
+            -- The stock area deactivates its pools when the boss leaves. Only
+            -- release the current player's tracked interaction on stage exit.
+            self.area:TryUpdateActorInTriggerState(self.pawn,false)
+            self.closed=true
+            return
+        end
         self:collect()
         -- Releases exactly the original area's own grant and input component.
         -- Does not clear unrelated abilities or replace the player's input mode.
@@ -210,10 +219,38 @@ local function portablePlacement(pawn, system, scene)
     return center, extent, exits, home
 end
 
+local function borrowNativeArea(pawn,scene,gameplay,world)
+    local class,reason=SpawnClass.resolve(AREA)
+    if not valid(class) then return nil,reason end
+    for _,area in ipairs(SceneArena.actorsOfClass(gameplay,pawn,world,class)) do
+        local actorName=area:GetFName()
+        if type(actorName)~="string" then actorName=actorName:ToString() end
+        if actorName==scene.nativeLionArea and inWorld(area,world) then
+            if not valid(area.DynamicMeshComponent) or not area:GetActorEnableCollision() then
+                return nil,"等待原版舞狮桩区的碰撞就绪"
+            end
+            local arrival=copy(scene.phaseReturnPoints[1])
+            arrival.Z=arrival.Z+pawn.CapsuleComponent:GetScaledCapsuleHalfHeight()
+            if not area:CheckIfPointLiesInsideArea(arrival) then
+                return nil,"原版舞狮桩区未覆盖转阶段落点"
+            end
+            for _,point in ipairs(scene.spawnPoints) do
+                if not area:CheckIfPointLiesInsideArea(copy(point)) then
+                    return nil,"原版舞狮桩区未覆盖首领站位"
+                end
+            end
+            log("stock area reused; scene="..scene.id.."; actor="..actorName)
+            return setmetatable({pawn=pawn,world=world,area=area,borrowed=true},Session)
+        end
+    end
+    return nil,"等待原版舞狮桩区加载"
+end
+
 function Arena.new(pawn,scene,gameplay,system)
     assert(scene and (scene.id=="night" or scene.id=="lake" or scene.runtimeModule),"舞狮机制仅用于独立演武场")
     local world=SceneArena.runtimeWorld(pawn)
     if not valid(world) then return nil,"等待舞狮区域所在关卡" end
+    if scene.nativeLionArea then return borrowNativeArea(pawn,scene,gameplay,world) end
     local classes={}
     for _,path in ipairs(CLASS_PATHS) do
         local class,reason=SpawnClass.resolve(path)

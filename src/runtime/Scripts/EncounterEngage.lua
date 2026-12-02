@@ -59,17 +59,34 @@ local function context(actor, pawn)
         return nil, nil, nil, "等待首领能力组件或生命值就绪"
     end
     local controller = actor:GetController()
-    if not valid(controller) then return nil, nil, nil, "等待首领控制器初始化" end
+    if not valid(controller) then return nil, nil, nil, "等待首领控制器初始化", nil, true end
     local ai = controller:GetComponentByClass(required(AI_CLASS))
-    if not valid(ai) then return nil, nil, nil, "等待首领 AI 组件初始化" end
-    if not valid(ai.Pawn) then return nil, nil, nil, "等待首领 AI 绑定角色" end
+    if not valid(ai) then return nil, nil, nil, "等待首领 AI 组件初始化", controller end
+    if not valid(ai.Pawn) then return nil, nil, nil, "等待首领 AI 绑定角色", controller end
     assert(ai.Pawn:GetAddress() == actor:GetAddress(), "encounter AI component owns another pawn")
     local hatredClass = required(HATRED_CLASS)
     -- Both original RenewalPlayer and RenewalNPC own their hatred component on
     -- the pawn, rather than on the AI controller.
     local enemyHatred, playerHatred = actor:GetComponentByClass(hatredClass), pawn:GetComponentByClass(hatredClass)
     assert(valid(enemyHatred) and valid(playerHatred), "encounter hatred components are not ready")
-    return ai, enemyHatred, playerHatred
+    return ai, enemyHatred, playerHatred, nil, controller
+end
+
+function Engage.openingStatus(actor, pawn)
+    if not valid(actor) then return { reason = "敌人已离场", gone = "invalid" } end
+    if actor:IsActorBeingDestroyed() then return { reason = "敌人已离场", gone = "destroying" } end
+    local _, _, _, reason, controller, missingController = context(actor, pawn)
+    return { ready = reason == nil, dead = reason == "already-dead", reason = reason,
+        controller = controller and controller:GetAddress(), missingController = missingController }
+end
+
+function Engage.recoverOpeningController(actor, pawn)
+    local status = Engage.openingStatus(actor, pawn)
+    if status.missingController then
+        actor:SpawnDefaultController()
+        return Engage.openingStatus(actor, pawn)
+    end
+    return status
 end
 
 local function read(actor, pawn, ai, enemyHatred, playerHatred)
@@ -234,7 +251,7 @@ end
 -- The returned state contains identities/counters only and is discarded by
 -- Challenge.clearStage. It does not retain actors from another stage/world.
 function Engage.linkGroup(pawn, actors, state, now, enabled, engagedSignal)
-    assert(type(actors) == "table" and #actors > 1 and type(now) == "number" and now > -math.huge and now < math.huge,
+    assert(type(actors) == "table" and #actors > 0 and type(now) == "number" and now > -math.huge and now < math.huge,
         "encounter group linkage input is unavailable")
     if not valid(pawn) or pawn:IsActorBeingDestroyed() then return nil, false, "player-unavailable" end
     local playerWorld = pawn:GetWorld()
@@ -244,7 +261,8 @@ function Engage.linkGroup(pawn, actors, state, now, enabled, engagedSignal)
         or asc:GetGameplayTagCount({ TagName = FName("CharacterState.Dead") }) > 0 then
         return nil, false, "player-unavailable"
     end
-    local keys, live, used = { tostring(pawn:GetAddress()), tostring(playerWorld:GetAddress()) }, {}, {}
+    local owner = pawn:GetAddress() .. ":" .. playerWorld:GetAddress()
+    local keys, live, used = { owner }, {}, {}
     for _, actor in ipairs(actors) do
         if valid(actor) and not actor:IsActorBeingDestroyed() then
             local world = actor:GetWorld()
@@ -258,10 +276,30 @@ function Engage.linkGroup(pawn, actors, state, now, enabled, engagedSignal)
         end
     end
     local identity = table.concat(keys, ":")
-    if not state or state.identity ~= identity then state = { identity = identity, confirmed = {}, requests = {} } end
+    local sameGroup = state and state.owner == owner
+    if sameGroup and state.identity ~= identity then
+        for address in pairs(used) do
+            if not state.members[address] then sameGroup = false; break end
+        end
+    end
+    if not sameGroup then
+        state = { owner = owner, identity = identity, members = used, sources = {}, requests = {} }
+    elseif state.identity ~= identity then
+        -- Challenge removes defeated members from the living roster. If the
+        -- last verified source died during acquisition, finish the accepted
+        -- pull on the survivors while that native observation is still recent.
+        for address in pairs(state.members) do
+            if not used[address] then
+                local observedAt = state.sources[address]
+                if observedAt then state.handoffUntil = observedAt + 5 end
+                state.requests[address] = nil
+            end
+        end
+        state.identity, state.members, state.nextAt = identity, used, nil
+    end
     if enabled ~= true then
-        state.enabled, state.confirmed, state.nextAt, state.deadline, state.complete = false, {}, nil, nil, false
-        state.requests, state.nextLogAt = {}, nil
+        state.enabled, state.nextAt, state.deadline, state.complete = false, nil, nil, false
+        state.sources, state.requests, state.handoffUntil, state.nextLogAt = {}, {}, nil, nil
         state.triggered = false
         return state, false, "paused"
     end
@@ -274,37 +312,33 @@ function Engage.linkGroup(pawn, actors, state, now, enabled, engagedSignal)
     -- request an immediate check but can never authorize mutation by itself.
     if state.nextAt and now < state.nextAt and not firstCombatSignal then return state, state.complete == true, "waiting-for-native-retry" end
     state.nextAt = now + 0.25
-    local pending, hasPlayerHatred = {}, false
-    state.confirmed = {}
+    local pending, sources = {}, {}
     for _, actor in ipairs(live) do
         local details = Engage.read(actor, pawn)
-        if details.dead then state.confirmed[actor:GetAddress()] = true
-        else
-            hasPlayerHatred = hasPlayerHatred or (details.hasTarget and details.playerThreatened) or false
-            if confirmed(details) then state.confirmed[actor:GetAddress()] = true
-            else pending[#pending + 1] = actor end
+        if not details.dead then
+            if details.hasTarget and details.playerThreatened then sources[actor:GetAddress()] = now end
+            if not confirmed(details) then pending[#pending + 1] = actor end
         end
     end
+    state.sources = sources
+    local hasPlayerHatred = next(sources) ~= nil
+    if hasPlayerHatred then state.handoffUntil = nil end
     -- Leashes and native transitions can drop a relationship later in the
-    -- same stage. Recheck actual state, never force from an old trigger/cache.
-    if not hasPlayerHatred then
+    -- same stage. Outside a just-observed death handoff, wait for a fresh pull.
+    if not hasPlayerHatred and not (state.handoffUntil and now < state.handoffUntil) then
         state.triggered, state.complete, state.deadline = false, false, nil
-        state.requests, state.nextLogAt = {}, nil
+        state.requests, state.handoffUntil, state.nextLogAt = {}, nil, nil
         return state, false, "waiting-for-player-hatred"
     end
     state.triggered = true
     state.deadline = state.deadline or now + 5
     local complete, reason = true, nil
-    state.requests = state.requests or {}
     for _, actor in ipairs(pending) do
         local address = actor:GetAddress()
-        if not state.confirmed[address] then
-            local request = state.requests[address] or {}
-            state.requests[address] = request
-            local acquired, failure = Engage.start(actor, pawn, request, now)
-            if acquired then state.confirmed[address] = true
-            else complete, reason = false, failure end
-        end
+        local request = state.requests[address] or {}
+        state.requests[address] = request
+        local acquired, failure = Engage.start(actor, pawn, request, now)
+        if not acquired then complete, reason = false, failure end
     end
     -- Native initial actions can outlive the advisory deadline. A living peer
     -- must never be deleted through Challenge.fail merely for taking longer.
@@ -314,7 +348,7 @@ function Engage.linkGroup(pawn, actors, state, now, enabled, engagedSignal)
         print("[PBZTestArenaNative] Group engagement pending; reason=" .. tostring(reason) .. "\n")
     end
     state.complete = complete
-    if complete then state.deadline, state.requests, state.nextLogAt = nil, {}, nil end
+    if complete then state.deadline, state.requests, state.handoffUntil, state.nextLogAt = nil, {}, nil, nil end
     return state, complete, reason
 end
 

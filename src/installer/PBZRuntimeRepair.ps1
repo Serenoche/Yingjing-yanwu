@@ -70,6 +70,7 @@ function Invoke-PbzRuntimeRepair($Prior, [bool] $Shared) {
             $dependencies = Get-PbzSharedDependencies
         }
         Assert-Hash $game $actualGameHash
+        Assert-PbzAsciiJunction
         Assert-PbzInstallAccess $true $null $null
         $script:pbzInstallerStage = 'backup'
         $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
@@ -89,6 +90,7 @@ function Invoke-PbzRuntimeRepair($Prior, [bool] $Shared) {
         if ($Shared) { Assert-PbzSharedSnapshots $dependencies }
         else { Assert-PreviousRuntime $Prior -AllowMissingMod }
         $script:pbzInstallerStage = 'commit'
+        Assert-PbzAsciiJunction
         New-PbzTransactionDirectory (Split-Path -Parent $modDirectory)
         Move-PbzTransactionPath $stage $modDirectory
         foreach ($entry in $hashes.GetEnumerator()) { Assert-Hash (Join-Path $platform $entry.Key) $entry.Value }
@@ -107,6 +109,7 @@ function Invoke-PbzRuntimeRepair($Prior, [bool] $Shared) {
         Assert-Hash $save $before
         Write-NewText (Join-Path $run 'Result.json') (([ordered]@{success=$true;operation='Repair';sourceSha256=$before;
             outputSha256=$before;gameStarted=$false}) | ConvertTo-Json)
+        Assert-PbzAsciiJunction
         Complete-PbzTransaction 'TransactionComplete.json'
         Write-Output '已重建演武文件并核验存档。请从游戏平台正常启动。'
     } catch {

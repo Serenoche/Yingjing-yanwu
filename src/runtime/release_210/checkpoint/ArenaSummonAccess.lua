@@ -1,9 +1,12 @@
--- Private arena permission and level scaling for the player's native summons.
+-- Private arena weapon permissions and level scaling for native summons.
 local SceneArena = require("SceneArena")
 local Access, Session = {}, {}
 Session.__index = Session
 
-local SUMMON_AVAILABLE = "CharacterState.Summon.SummonAvailable"
+local PERMISSIONS = {
+    { name = "CharacterState.Summon.SummonAvailable", label = "summon", description = "召唤区域许可" },
+    { name = "CharacterState.NiTouChe.Available", label = "war wagon", description = "泥头车专用许可" },
+}
 local TAG_LIBRARY = "/Script/ProjectPBZ.Default__PBZAbilityBlueprintLibrary"
 local GAME_LIBRARY = "/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary"
 local SUMMON_ASSET = "/SGameAI/Core/AIScript/GA_SummonPassive"
@@ -14,9 +17,13 @@ local NON_INSTANCE_FLAGS = 0x00018030
 local LEVELS_PER_CYCLE = 25 -- BP_RenewalNPC:Init Level
 local PLAYER_SUMMONS = {
     GA_KuYeSiZhuChuan_Summon_Passive_C = true,
+    GA_KuYeSiZhuChuan_Evolution_Summon_Passive_C = true,
     GA_CaoOuSiXian_Summon_Passive_C = true,
+    GA_CaoOuSiXian_Evolution_Summon_Passive_C = true,
     GA_JianKeZhaoJiLing_Summon_Passive_C = true,
+    GA_JianKeZhaoJiLing_Evolution_Summon_Passive_C = true,
     GA_XueSeLingDang_Summon_Passive_C = true,
+    GA_XueSeLingDang_Evolution_Summon_Passive_C = true,
 }
 local levelHookInstalled, activeSession
 
@@ -92,8 +99,12 @@ local function installLevelHook()
 end
 
 function Access.new(pawn, world, privateGate)
+    local permissions = {}
+    for _, definition in ipairs(PERMISSIONS) do
+        permissions[#permissions + 1] = { definition = definition, tag = { TagName = FName(definition.name) } }
+    end
     return setmetatable({ pawn = pawn, pawnAddress = pawn:GetAddress(), world = world,
-        privateGate = privateGate, tag = { TagName = FName(SUMMON_AVAILABLE) } }, Session)
+        privateGate = privateGate, permissions = permissions }, Session)
 end
 
 function Session:update(pawn)
@@ -111,33 +122,38 @@ function Session:update(pawn)
     local asc = pawn.AbilitySystemComponent
     local ascAddress = address(asc)
     if not ascAddress then return end
-    if self.ownedAsc ~= ascAddress then self.ownedAsc = nil end
-    if asc:GetGameplayTagCount(self.tag) > 0 then return end
-    -- Auditing the count is read-only. Confirm the current private scope
-    -- before every grant, including when a native ability component resets.
-    if self.privateGate(pawn) ~= true then return end
-
-    -- Native grants already in effect do not acquire a MOD-owned count.
-    -- A rebuilt or reset ASC can acquire a fresh count on its next update.
-    self.ownedAsc = nil
-    assert(tagLibrary():AddLooseGameplayTag(pawn, self.tag, false) == true, "无法补齐召唤区域许可")
-    self.ownedAsc = ascAddress
-    assert(asc:GetGameplayTagCount(self.tag) > 0, "召唤区域许可回读失败")
-    print("[PBZTestArenaNative] Private arena summon permission granted\n")
+    for _, permission in ipairs(self.permissions) do
+        if permission.ownedAsc ~= ascAddress then permission.ownedAsc = nil end
+        if asc:GetGameplayTagCount(permission.tag) == 0 then
+            -- A native grant needs no additional loose count. Recheck the
+            -- private scope before granting a missing tag.
+            if self.privateGate(pawn) ~= true then return end
+            permission.ownedAsc = nil
+            local definition = permission.definition
+            assert(tagLibrary():AddLooseGameplayTag(pawn, permission.tag, false) == true,
+                "无法补齐" .. definition.description)
+            permission.ownedAsc = ascAddress
+            assert(asc:GetGameplayTagCount(permission.tag) > 0, definition.description .. "回读失败")
+            print(("[PBZTestArenaNative] Private arena %s permission granted\n"):format(definition.label))
+        end
+    end
 end
 
 function Session:close()
     self.closed = true
     if activeSession == self then activeSession = nil end
     local pawn = self.pawn
-    if self.ownedAsc and address(pawn) == self.pawnAddress
-        and address(SceneArena.runtimeWorld(pawn)) == self.world then
-        local asc = pawn.AbilitySystemComponent
-        if address(asc) == self.ownedAsc and asc:GetGameplayTagCount(self.tag) > 0 then
-            assert(tagLibrary():RemoveLooseGameplayTag(pawn, self.tag, false) == true, "无法撤回演武召唤区域许可")
+    for _, permission in ipairs(self.permissions) do
+        if permission.ownedAsc and address(pawn) == self.pawnAddress
+            and address(SceneArena.runtimeWorld(pawn)) == self.world then
+            local asc = pawn.AbilitySystemComponent
+            if address(asc) == permission.ownedAsc and asc:GetGameplayTagCount(permission.tag) > 0 then
+                assert(tagLibrary():RemoveLooseGameplayTag(pawn, permission.tag, false) == true,
+                    "无法撤回演武" .. permission.definition.description)
+            end
         end
+        permission.ownedAsc = nil
     end
-    self.ownedAsc = nil
     return true
 end
 

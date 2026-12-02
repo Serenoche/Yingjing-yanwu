@@ -5,6 +5,7 @@ local Feedback = require("ParameterFeedback")
 local Screen, Instance = {}, {}
 Instance.__index = Instance
 local CLICK = "/Script/UMG.Widget:ForceLayoutPrepass"
+local DEFAULT_BUTTON_DELEGATE = "OnButtonBaseClicked"
 local FADE_MATERIALS = {
     "/Game/PBZContent/UI/Material/M_UI_GradientFade.M_UI_GradientFade",
     "/Game/PBZContent/UI/Material/M_UI_GradientFade_ZhuHunSides.M_UI_GradientFade_ZhuHunSides",
@@ -19,7 +20,7 @@ local MODE_TITLES = {
 }
 -- Bounds of the four brush characters inside the original promotional image.
 local ARENA_TITLE_BOX = { 24 / 2114, 30 / 582, 1616 / 2114, 522 / 582 }
-local source = debug.getinfo(1, "S").source
+local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
 local scriptDirectory = source:match("^@(.+)[/\\][^/\\]+$")
 local titleTextures = {}
 local BACKGROUND_INSET = .065
@@ -292,13 +293,14 @@ function Instance:bindButton(button, x, y, width, height, callback, canvas, owne
     return self:listenButton(button, callback, canvas, ownerCanvas)
 end
 function Instance:listenButton(button, callback, canvas, ownerCanvas, delegate)
-    delegate = delegate or "OnButtonBaseClicked"
+    delegate = delegate or DEFAULT_BUTTON_DELEGATE
+    assert(type(delegate) == "string", "按钮点击委托必须是字符串")
     local pulse = self:make("TextBlock")
     pulse:SetVisibility(1)
     self:place(pulse, 0, 0, 0, 0, canvas)
     button[delegate]:Add(pulse, FName("ForceLayoutPrepass"))
     self.buttons[#self.buttons + 1] = { widget = button, pulse = pulse, canvas = ownerCanvas or canvas, delegate = delegate }
-    self.actions[pulse:GetAddress()] = { callback = callback, button = button, silent = delegate ~= "OnButtonBaseClicked" }
+    self.actions[pulse:GetAddress()] = { callback = callback, button = button, silent = delegate ~= DEFAULT_BUTTON_DELEGATE }
     return button
 end
 function Instance:releaseButtons(canvas)
@@ -306,7 +308,11 @@ function Instance:releaseButtons(canvas)
     for index = #self.buttons, 1, -1 do
         local item = self.buttons[index]
         if canvas == nil or item.canvas == canvas then
-            if valid(item.widget) then pcall(function() item.widget[item.delegate]:Clear() end) end
+            if valid(item.widget) then
+                -- UE4SS treats a nil UObject member key as a native error.
+                local delegate = type(item.delegate) == "string" and item.delegate or DEFAULT_BUTTON_DELEGATE
+                pcall(function() item.widget[delegate]:Clear() end)
+            end
             if valid(item.pulse) then self.actions[item.pulse:GetAddress()] = nil end
             table.remove(self.buttons, index)
         end

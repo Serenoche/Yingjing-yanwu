@@ -799,14 +799,9 @@ local function showTabHints(screen, hint, layer)
 end
 
 local function bindRowArrow(screen, button, layer, callback)
-    -- Keep the arrow in its authored HorizontalBox slot while using the
-    -- existing NativeScreen pulse and cleanup path.
-    local pulse = screen:make("TextBlock")
-    pulse:SetVisibility(1)
-    screen:place(pulse, 0, 0, 0, 0, layer)
-    button.OnButtonBaseClicked:Add(pulse, FName("ForceLayoutPrepass"))
-    screen.buttons[#screen.buttons + 1] = { widget = button, pulse = pulse, canvas = layer }
-    screen.actions[pulse:GetAddress()] = { callback = callback, button = button }
+    -- listenButton keeps the arrow in its authored HorizontalBox slot.
+    Feedback.configureArrow(button)
+    screen:listenButton(button, callback, layer)
 end
 
 function ModFeatures:enabled(row)
@@ -1056,6 +1051,7 @@ openModFeatures = function(session)
     view.savePrompt = hint.create(screen, "DefaultConfirm", "保存", 1580, 1012, 118, 30, layer)
     local saveButton, caption = require("ParameterStyle").button(screen.modal, screen.controller, screen.tree, "")
     caption:SetVisibility(1)
+    Feedback.configureArrow(saveButton)
     view.saveButton = screen:bindButton(saveButton, 1580, 1006, 118, 42, function() view:save() end, layer)
     ui.footer(screen, layer, nil, nil, nil, false, function() closeModFeatures(session, true) end)
     view:filter(1)

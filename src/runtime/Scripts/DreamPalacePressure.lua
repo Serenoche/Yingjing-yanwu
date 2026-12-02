@@ -5,7 +5,10 @@ Run.__index = Run
 local WORLD_LIBRARY = "/Script/Engine.Default__SubsystemBlueprintLibrary"
 local TENSION_CLASS = "/Script/TensionMeter.TensionWorldSubsystem"
 local NATIVE_MODULE = "PBZDreamPressureNative"
-local STEAM_GAME_SHA256 = "4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423"
+local SUPPORTED_STEAM_HASHES = {
+    ["4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423"] = true, -- 302256
+    ["044f0c0436ea59b09c542a06cf7efda6d79513c6694e8718c5dfff57745d4bf7"] = true, -- 304629
+}
 local BIND, RELEASE, SAMPLE, PREPARE, CUSTOM_BIND, PROBE = 1, 2, 3, 4, 5, 6
 local CUSTOM_MODES = { fixed = 1, minimum = 2 }
 local BIND_ERRORS = {
@@ -29,7 +32,7 @@ function Pressure.configure(config)
         configFailure = "platform"
     elseif config.gameSha256 == nil then
         configFailure = "game_hash_missing"
-    elseif config.gameSha256 ~= STEAM_GAME_SHA256 then
+    elseif not SUPPORTED_STEAM_HASHES[config.gameSha256] then
         configFailure = "game_hash_mismatch"
     else
         configFailure = nil
@@ -41,6 +44,8 @@ end
 function Pressure.backend()
     if native then return native end
     local source = debug.getinfo(1, "S").source
+    local runtimePath = package.loaded and package.loaded.PBZRuntimePath
+    if runtimePath then source = runtimePath.source(source) end
     local directory = source:sub(1, 1) == "@" and source:sub(2):match("^(.*)[/\\][^/\\]+$")
     if not directory then error("AI 压力模块路径不可用 (stage=script_path)", 0) end
     local path = directory .. "/" .. NATIVE_MODULE .. ".dll"

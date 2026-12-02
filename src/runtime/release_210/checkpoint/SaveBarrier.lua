@@ -21,7 +21,7 @@ local function writeFile(path, bytes)
 end
 
 function SaveBarrier.new()
-    local source = debug.getinfo(1, "S").source
+    local source = require("PBZRuntimePath").source(debug.getinfo(1, "S").source)
     assert(source:sub(1, 1) == "@", "native save barrier needs its installed script path")
     local directory = assert(source:sub(2):match("^(.*)[/\\][^/\\]+$"), "native save barrier script directory is missing")
     local path = directory .. "/PBZSaveBarrier.dll"
@@ -45,6 +45,7 @@ function SaveBarrier.new()
 end
 
 function SaveBarrier:request(action, expected, allowBusy, selection)
+    require("PBZRuntimePath").assertCurrent()
     serial = serial + 1
     local nonce = os.date("!%Y%m%d%H%M%S") .. "_" .. serial .. "_" .. tostring(math.floor(os.clock() * 1000000))
     writeFile(self.path .. ".request", nonce .. "\t" .. self.managerAddress .. (selection or ""))

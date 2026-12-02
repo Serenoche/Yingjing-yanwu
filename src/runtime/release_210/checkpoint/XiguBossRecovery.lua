@@ -6,7 +6,20 @@ local Recovery = {}
 local NATIVE = "/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary"
 local ACTIONS = "/Script/SGameUtils.Default__AbilityUtils"
 local CLEAR = { R = 0, G = 0, B = 0, A = 0 }
+-- EObjectTypeQuery values for WorldStatic and WorldDynamic in the default collision profile.
+local LANDING_OBJECT_TYPES = { 0, 1 }
 local PENDING = 0x08023600
+local BOUNDARY_OBSERVE_DISTANCE = 450
+local BOUNDARY_RETURN_DISTANCE = 1000
+local BOUNDARY_GRACE = 1
+local INWARD_PROGRESS_DISTANCE = 30
+local SKILL_GRACE = 6
+local FALL_CONFIRM = .35
+local SKILL_FALL_CONFIRM = 1.25
+local RECOVERY_TIMEOUT = 5
+local RETRY_INTERVAL = .35
+local REENGAGE_TIMEOUT = 5
+local MOVEMENT_LOCK_TIMEOUT = 2.5
 
 local function valid(object)
     return object and type(object.IsValid) == "function" and object:IsValid()
@@ -23,23 +36,35 @@ local function finite(value)
 end
 
 local function threat(at, halfHeight, scene, movement, safeGround, pawn, system, actor)
-    if not (finite(at.X) and finite(at.Y) and finite(at.Z)) then return "坐标失效", true end
+    if not (finite(at.X) and finite(at.Y) and finite(at.Z)) then return "坐标失效", "invalid" end
     local foot = at.Z - halfHeight
-    if foot < scene.combatHeight.min - 120 then return "跌出战区地面", true, true end
+    if foot < scene.combatHeight.min - 120 then return "跌出战区地面", "below" end
     local edge = Terrain.distanceToBoundarySquared(at, scene)
     if scene.edgeProtection and valid(movement) and movement.MovementMode == 3 then
         local velocity = movement.Velocity
         local safeFloor = safeGround and math.max(scene.combatHeight.min, safeGround.Z-280) or scene.combatHeight.min
         if velocity and finite(velocity.Z) and velocity.Z < -350 and foot + velocity.Z*.25 < safeFloor then
-            if edge > 120^2 then return "越界后向下坠落", true, true end
             local floor = Terrain.floorAt(pawn, system, at, foot+45, scene.combatHeight.min-50, { actor })
-            if not floor or floor < scene.combatHeight.min then return "战区内失去落脚地面", true, true end
+            if not floor or floor < scene.combatHeight.min then
+                return edge > 120^2 and "越界后向下坠落" or "战区内失去落脚地面", "fall"
+            end
         end
     end
-    if edge > 1500^2 then return "远离战区边界", true end
-    if edge > 450^2 or (not scene.edgeProtection and foot > scene.combatHeight.max + 2200) then
-        return "持续离开战区", false
+    if edge >= BOUNDARY_RETURN_DISTANCE^2 then return "持续离开战区", "boundary", math.sqrt(edge) end
+    if edge >= BOUNDARY_OBSERVE_DISTANCE^2 then return nil, nil, math.sqrt(edge) end
+end
+
+local function recoveryGrace(actor, movement, danger)
+    if danger == "fall" then
+        -- A skill may descend across a gap before reaching its intended landing.
+        return valid(actor:GetCurrentMontage()) and SKILL_FALL_CONFIRM or FALL_CONFIRM
     end
+    if danger == "boundary" then
+        local mode = valid(movement) and movement.MovementMode
+        if mode == 3 or mode == 5 or mode == 6 or valid(actor:GetCurrentMontage()) then return SKILL_GRACE end
+        return BOUNDARY_GRACE
+    end
+    return 0
 end
 
 local function freeAt(position, pawn, actor, run, system, radius, halfHeight)
@@ -55,8 +80,7 @@ local function freeAt(position, pawn, actor, run, system, radius, halfHeight)
     end
     local above = { X = position.X, Y = position.Y, Z = position.Z+2 }
     return not system:CapsuleTraceSingleForObjects(pawn, position, above, radius, halfHeight,
-        { system:ConvertToObjectType(0), system:ConvertToObjectType(1) }, false, { actor },
-        0, {}, true, CLEAR, CLEAR, 0)
+        LANDING_OBJECT_TYPES, false, { actor }, 0, {}, true, CLEAR, CLEAR, 0)
 end
 
 local function chooseLanding(record, actor, pawn, system, run, radius, halfHeight)
@@ -101,14 +125,26 @@ local function resumeCombat(run, record, actor, pawn, now)
         return
     end
     local ok, acquired = pcall(Engage.start, actor, pawn, record.engage, now)
-    if ok and acquired then record.engageUntil, record.engage = nil, nil; return end
-    if now >= record.engageUntil then return "首领回位后未能继续接战" end
+    if ok and acquired then
+        record.engageUntil, record.engage = nil, nil
+    elseif now >= record.engageUntil then
+        record.engageUntil, record.engage = nil, nil
+        print(("[PBZXiguBossRecovery] scene=%s target=%s stage=%d reengage_unconfirmed\n")
+            :format(run.scene.id, run.entry.id, run.stageIndex))
+    end
 end
 
 local function watchBoss(record, actor, pawn, system, run, now, arriving)
-    local sustainedExit = run.scene.guardTerrainDefeat and record.dangerAt and now-record.dangerAt >= .45
-    if not live(actor, run.encounterWorld) then
-        if record.recoveryDeadline or sustainedExit then return false, "首领在越界后离场" end
+    local present = live(actor, run.encounterWorld)
+    -- The rest of a group can keep fighting after a member's defeat is accepted.
+    -- Ignore that member's corpse, and resume protection if the actor revives.
+    if record.defeated and #run.bosses > 1 then
+        if not present or not actor:IsAlive() then return end
+        record.defeated = nil
+    end
+    local recoveringFromFall = record.recoveryDeadline and record.danger ~= "boundary"
+    if not present then
+        if recoveringFromFall then return false, "首领在越界后离场" end
         if arriving and not record.defeated then return false, "首领在入场期间意外消失" end
         return
     end
@@ -119,9 +155,11 @@ local function watchBoss(record, actor, pawn, system, run, now, arriving)
     local position = actor:K2_GetActorLocation()
     local at = { X = position.X, Y = position.Y, Z = position.Z }
     local movement = actor.CharacterMovement
-    local reason, urgent, fell = threat(at, half, run.scene, movement, record.safeGround, pawn, system, actor)
+    local reason, danger, distance = threat(at, half, run.scene, movement, record.safeGround, pawn, system, actor)
     if not actor:IsAlive() then
-        if fell or record.recoveryDeadline or sustainedExit or (run.scene.guardTerrainDefeat and urgent) then
+        if danger == "below" or (danger == "fall" and record.danger == "fall" and
+            now-record.dangerAt >= recoveryGrace(actor, movement, danger))
+            or (run.scene.guardTerrainDefeat and danger == "invalid") then
             return false, "首领因地形异常离场"
         end
         record.defeated = true
@@ -136,21 +174,34 @@ local function watchBoss(record, actor, pawn, system, run, now, arriving)
                 mounted = true
                 local horseCapsule = mount.horse.CapsuleComponent
                 if valid(horseCapsule) then
-                    local horseReason, horseUrgent = threat(mount.horse:K2_GetActorLocation(),
-                        horseCapsule:GetScaledCapsuleHalfHeight(), scene, mount.horse.CharacterMovement, record.safeGround,
+                    local horseReason, horseDanger, horseDistance = threat(mount.horse:K2_GetActorLocation(),
+                        horseCapsule:GetScaledCapsuleHalfHeight(), run.scene, mount.horse.CharacterMovement, record.safeGround,
                         pawn, system, mount.horse)
-                    reason, urgent = reason or horseReason, urgent or horseUrgent
+                    if horseDanger and (not danger or danger == "boundary"
+                        or (danger == "fall" and horseDanger ~= "boundary")) then
+                        reason, danger, distance = horseReason, horseDanger, horseDistance
+                    end
                 end
             end
             break
         end
     end
+    if distance and not record.outside then
+        print(("[PBZXiguBossRecovery] scene=%s target=%s stage=%d outside_cm=%.0f\n")
+            :format(run.scene.id, run.entry.id, run.stageIndex, distance))
+    end
+    record.outside = distance ~= nil
     if not reason then
-        record.dangerAt, record.recoveryDeadline = nil, nil
-        if record.checkMovementAt and now >= record.checkMovementAt then
-            record.checkMovementAt = nil
+        record.danger, record.dangerAt, record.recoveryDeadline = nil, nil, nil
+        if record.checkMovementUntil then
             if valid(movement) and movement.MovementMode == 0 and not valid(actor:GetCurrentMontage()) then
-                return false, "首领回位后移动状态未恢复"
+                record.movementLockedAt = record.movementLockedAt or now
+                if now-record.movementLockedAt >= MOVEMENT_LOCK_TIMEOUT then
+                    return false, "首领回位后移动状态持续未恢复"
+                end
+            else
+                record.movementLockedAt = nil
+                if now >= record.checkMovementUntil then record.checkMovementUntil = nil end
             end
         end
         local foot = at.Z-half
@@ -159,18 +210,57 @@ local function watchBoss(record, actor, pawn, system, run, now, arriving)
             and Terrain.contains(at, run.scene.combatBoundary) then
             record.safeGround = { X = at.X, Y = at.Y, Z = foot }
         end
-        if not arriving then return false, resumeCombat(run, record, actor, pawn, now) end
+        if not arriving then resumeCombat(run, record, actor, pawn, now) end
         return
     end
-    record.dangerAt = record.dangerAt or now
-    if not urgent and now-record.dangerAt < .45 then return end
+    if record.danger ~= danger then
+        record.danger, record.dangerAt, record.recoveryDeadline = danger, now, nil
+        record.edgeDistance, record.inwardAt, record.boundaryRetryAt = distance, now, nil
+    end
+    record.movementLockedAt = nil
+    local age = now-record.dangerAt
+    local wait = recoveryGrace(actor, movement, danger)
+    local blockCombat = danger ~= "boundary"
+    if not blockCombat then
+        -- Compare against the last meaningful position so slow inward movement
+        -- counts even when each individual sample moves less than the tolerance.
+        local change = distance-record.edgeDistance
+        if math.abs(change) >= INWARD_PROGRESS_DISTANCE then
+            record.edgeDistance = distance
+            if change < 0 then record.inwardAt = now end
+        end
+        if now-record.inwardAt < BOUNDARY_GRACE then
+            record.recoveryDeadline = nil
+            return
+        end
+        if now < (record.boundaryRetryAt or 0) then return end
+    end
+    if age < wait then
+        record.recoveryDeadline = nil
+        return
+    end
     -- Native mount attachment and damage redirection belong to the rider script.
-    if mounted then return false, "骑乘组合离场，需一起重置" end
-    if record.lastReturn and now-record.lastReturn < .8 then return false, "技能中断后仍反复将首领拉出场地" end
+    if mounted then
+        if blockCombat then return false, "骑乘组合离场，需一起重置" end
+        return
+    end
+    if not record.recoveryDeadline then
+        record.recoveryDeadline = now+RECOVERY_TIMEOUT
+        local edge = distance and (" outside_cm=%.0f"):format(distance) or ""
+        print(("[PBZXiguBossRecovery] scene=%s target=%s stage=%d recovering reason=%s xyz=(%s,%s,%s) movement=%s observed=%.2fs%s\n")
+            :format(run.scene.id, run.entry.id, run.stageIndex, reason, tostring(at.X), tostring(at.Y), tostring(at.Z),
+                valid(movement) and tostring(movement.MovementMode) or "unknown", age, edge))
+    end
+    if now >= record.recoveryDeadline then
+        if blockCombat then return false, "首领无法安全回位：" .. reason end
+        record.recoveryDeadline, record.boundaryRetryAt = nil, now+RECOVERY_TIMEOUT
+        print(("[PBZXiguBossRecovery] scene=%s target=%s stage=%d boundary_return_deferred outside_cm=%.0f\n")
+            :format(run.scene.id, run.entry.id, run.stageIndex, distance))
+        return
+    end
     if not record.returnWindow or now-record.returnWindow > 10 then record.returnWindow, record.returns = now, 0 end
-    if record.returns >= 3 then return false, "首领连续多次离场" end
-    record.recoveryDeadline = record.recoveryDeadline or now+1.0
-    if now >= record.recoveryDeadline then return false, "首领无法安全回位：" .. reason end
+    if record.returns >= 3 or now < (record.nextRecoveryAt or 0) then return blockCombat end
+    record.nextRecoveryAt = now+RETRY_INTERVAL
 
     local ok, returned = pcall(function()
         local radius = capsule:GetScaledCapsuleRadius()
@@ -178,16 +268,16 @@ local function watchBoss(record, actor, pawn, system, run, now, arriving)
         return position and stopAndReturn(actor, position)
     end)
     if ok and returned then
-        record.dangerAt, record.recoveryDeadline, record.lastReturn = nil, nil, now
+        record.danger, record.dangerAt, record.recoveryDeadline = nil, nil, nil
         record.returns = record.returns+1
         if arriving then
             local address = actor:GetAddress()
             if run.engagePending then run.engagePending[address] = nil end
             if run.engageRequests then run.engageRequests[address] = nil end
         else
-            record.engageUntil, record.engage = now+2, {}
+            record.engageUntil, record.engage = now+REENGAGE_TIMEOUT, {}
         end
-        record.checkMovementAt = now+1.25
+        record.checkMovementUntil, record.movementLockedAt = now+REENGAGE_TIMEOUT, nil
         print(("[PBZXiguBossRecovery] scene=%s target=%s stage=%d returned reason=%s\n")
             :format(run.scene.id, run.entry.id, run.stageIndex, reason))
         return true
@@ -196,7 +286,7 @@ local function watchBoss(record, actor, pawn, system, run, now, arriving)
         record.lastError = returned
         print("[PBZXiguBossRecovery] retry " .. tostring(returned) .. "\n")
     end
-    return true
+    return blockCombat
 end
 
 local function sample(run, gameplay, system, pawn, now, terminalSample, arriving)

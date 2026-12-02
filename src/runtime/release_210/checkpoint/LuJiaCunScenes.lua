@@ -96,7 +96,7 @@ return {
         ["openStoryDoors"] = {"BP_FogDoor_C_UAID_74563C6BC2BD8DD202_1777649371", "BP_FogDoor_C_UAID_74563C6BC2BD8DD202_1849003372", "BP_FogDoor_C_UAID_74563C6BC2BDBE8D02_1083606878", "BP_FogDoor_C_UAID_74563C6BC2BDBE8D02_1202818880", "BP_FogDoor_C_UAID_BCFCE7058A98B89802_1530873747"},
         ["phaseReturnPoints"] = {{["X"] = -47700, ["Y"] = 105975, ["Z"] = 862.6}, {["X"] = -47775, ["Y"] = 106050, ["Z"] = 861.2}, {["X"] = -47500, ["Y"] = 106000, ["Z"] = 864.2}},
         ["phaseSpawnClearance"] = 1200,
-        ["retiredBell"] = "MelodiousBell_UAID_74563C6BC2BDA7FC02_1963947543",
+        ["retiredBellId"] = "Bell_SXC_02_04",
         ["reviveClearance"] = 1700,
         ["roadFogs"] = {{["emitter"] = {["name"] = "西侧路口 Niagara", ["point"] = {["X"] = -48858.5, ["Y"] = 102925.0, ["Z"] = 876.2}}, ["name"] = "西侧路口", ["phantom"] = true, ["points"] = {{["X"] = -49090, ["Y"] = 103116, ["Z"] = 896.6}, {["X"] = -48627, ["Y"] = 102734, ["Z"] = 876.4}}}, {["emitter"] = {["name"] = "N4", ["point"] = {["X"] = -45957, ["Y"] = 105866, ["Z"] = 858.9}}, ["name"] = "H1", ["phantom"] = true, ["points"] = {{["X"] = -45381, ["Y"] = 105319, ["Z"] = 884.8}, {["X"] = -46461, ["Y"] = 106457, ["Z"] = 908.5}}}, {["emitter"] = {["name"] = "N9", ["point"] = {["X"] = -48546, ["Y"] = 107162, ["Z"] = 450.0}}, ["name"] = "H8", ["phantom"] = true, ["points"] = {{["X"] = -48760, ["Y"] = 106979, ["Z"] = 410.6}, {["X"] = -48333, ["Y"] = 107330, ["Z"] = 452.7}}}},
         ["rotation"] = {["Pitch"] = 0, ["Roll"] = 0, ["Yaw"] = -59.54},

@@ -114,4 +114,29 @@ function Formation.reject(challenge, stage, slot)
     retry.slots[slot] = true
 end
 
+function Formation.recoveryPoints(challenge, memberIndex)
+    local retry = challenge.retryingPalaceOpening
+    local placement = challenge.scene.palacePlacement
+    if not retry or not retry.members[memberIndex] or not placement then return end
+
+    -- Keep the other enemies' authored slots clear while moving a failed member.
+    local reserves, separation = {}, placement.spawnSeparation
+    for _, point in ipairs(challenge.scene.spawnPoints) do
+        local clear = true
+        for _, mark in ipairs(placement.mobs) do
+            if (point.X - mark.X)^2 + (point.Y - mark.Y)^2 < separation^2 then
+                clear = false
+                break
+            end
+        end
+        if clear then reserves[#reserves + 1] = point end
+    end
+    local ordered = {}
+    local start = retry.attempt - 1 + (retry.spawnFailures or 0)
+    for offset = 0, #reserves - 1 do
+        ordered[#ordered + 1] = reserves[(start + offset) % #reserves + 1]
+    end
+    return ordered
+end
+
 return Formation

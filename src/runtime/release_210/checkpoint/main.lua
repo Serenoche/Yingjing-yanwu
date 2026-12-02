@@ -1,8 +1,13 @@
+local RuntimePath = require("PBZRuntimePath")
+
 -- Pending installations expose only a title notice. Dispatch before loading
 -- gameplay modules, registering keys/hooks, or inspecting any save subsystem.
 do
     local info = type(debug) == "table" and type(debug.getinfo) == "function" and debug.getinfo(1, "S")
     local source = info and info.source
+    local compatible, reason = RuntimePath.configure(source)
+    if not compatible then print("[PBZTestArenaNative] 演武入口暂未启用：" .. reason .. "\n"); return end
+    source = RuntimePath.source(source)
     local scripts = type(source) == "string" and source:sub(1, 1) == "@"
         and source:sub(2):match("^(.*)[/\\][^/\\]+$")
     local modRoot = scripts and scripts:match("^(.*)[/\\][^/\\]+$")
@@ -67,7 +72,7 @@ local XiguBossArena = require("XiguBossArena")
 local XiguStreaming = require("XiguStreaming")
 local DisplayPreferences = require("DisplayPreferences")
 local TrainingDummy = require("TrainingDummy")
-require("ModLoaderSettingsWrite").configure(debug.getinfo(1, "S").source)
+require("ModLoaderSettingsWrite").configure(RuntimePath.source(debug.getinfo(1, "S").source))
 
 local ARENA_LEVEL = "PBZ_Duanhun_WP"
 local ADULT_CLASS = "BP_Renewal_Hun_C"
@@ -451,14 +456,14 @@ local function prepareSession(system)
     end
     if installedConfig then
         local defaultTarget = fullMenu and selectedEntry and selectedEntry.id or nil
-        log("版本 2.1.0；平台=" .. (installedConfig.platform or "steam")
+        log("版本 2.1.4；平台=" .. (installedConfig.platform or "steam")
             .. "; 地图=单存点套用轮回; 测试场=" .. #require("ArenaMenuCatalog").sceneChoices("training")
             .. "图自选杂兵; 主轮询=100ms; 双钺脱战保留煞气")
         local palacePath, palaceLoadoutPath = require("BloodyPalaceProgress").paths(profile, loadoutMemoryPath)
         local options = {
             integrated = true, disposable = installedConfig.disposable,
             trainingSlot = installedConfig.trainingSlot, cyclePrefix = installedConfig.cyclePrefix,
-            savePath=installedConfig.savePath, platform=installedConfig.platform, diagnostics=installedConfig.diagnostics,
+            savePath=RuntimePath.providerPath(installedConfig.savePath), platform=installedConfig.platform, diagnostics=installedConfig.diagnostics,
             loadoutMemoryPath=loadoutMemoryPath, palacePath = palacePath, palaceLoadoutPath = palaceLoadoutPath,
             onBeforeRestore=function()
                 servicesAllowed,expectedServiceSlot=false,nil
@@ -660,13 +665,21 @@ local function arenaContext(serveMenu)
             StockEvents.update(system, gameplay:GetRealTimeSeconds(pawn))
         end
     end
-    if not ready and serveMenu and challenge and not bossCoverVisible
-        and (not scene.runtimeModule or require(scene.runtimeModule).getBell()) then
-        -- The original bell UI must remain usable while streaming or optional
-        -- anchor calibration waits. This path never spawns or advances combat.
-        local served, failure = pcall(challenge.updateMenuOnly, challenge, gameplay, system, pawn, now)
-        if not served and failure ~= lastPreparationMenuError then log("Pending-scene bell menu: " .. tostring(failure)) end
+    if not ready and serveMenu and challenge then
+        local run = challenge
+        local retry = scene.runtimeModule == "XiguBossArena" and not run.palace and run.encounterWorld == activeWorld
+        -- An existing encounter can die while scene maintenance is waiting on
+        -- an NPC. Keep the retry path independent of bell and spawn readiness.
+        local served, failure = pcall(function()
+            if retry then run:retryWhileSceneWaiting(gameplay, pawn, now) end
+            if (retry and run.reloadAt) or (not bossCoverVisible
+                and (not scene.runtimeModule or require(scene.runtimeModule).getBell())) then
+                run:updateMenuOnly(gameplay, system, pawn, now)
+            end
+        end)
+        if not served and failure ~= lastPreparationMenuError then log("Pending-scene service: " .. tostring(failure)) end
         lastPreparationMenuError = not served and failure or nil
+        if retry and run.reloadAt then reason = run.message end
     end
     if not ready and serveMenu and training then updateTrainingBell(gameplay, pawn, scene) end
     assert(ready, reason or "训练场正在准备")

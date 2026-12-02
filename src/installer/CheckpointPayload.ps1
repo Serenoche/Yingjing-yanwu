@@ -25,7 +25,33 @@ function Get-PbzCheckpointManifest {
             throw '52 图原版存点的旧 Steam 接口清单无效。'
         }
     }
+    if ($admission.PSObject.Properties['steamCompatibilityProbeSha256'] -and
+        $admission.steamCompatibilityProbeSha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw '原版存点兼容检查工具的校验值无效。'
+    }
     return $data
+}
+
+function Test-PbzCompatibleCheckpoint($Admission, [string] $Store) {
+    # Keep the manifest key from 2.1.0. The probe checks Windows native code on either store.
+    if (!$Admission.steamCompatibilityProbeSha256) { return $false }
+    $probe = Join-Path $PSScriptRoot 'PBZCheckpointProbe.exe'
+    Assert-Hash $probe $Admission.steamCompatibilityProbeSha256
+    $ErrorActionPreference = 'Continue'
+    $result = @(& $probe $game 2>&1)
+    $exitCode = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($exitCode -eq 0 -and $result.Count -eq 1 -and
+        ($result[0] -cin @('reference-302256','steam-304629') -or
+         ($Store -ceq 'Steam' -and $Admission.legacySteamAllowed -and $result[0] -ceq 'legacy-301524'))) {
+        if (!(Test-PbzArenaMapBase $result[0])) {
+            Stop-PbzInstall 'UNSUPPORTED_BUILD' "$Store 的地图索引未通过 52 图兼容检查。请核对游戏版本，仍失败时请导出诊断。" $game
+        }
+        return $true
+    }
+    $detail = [string]($result | Select-Object -First 1)
+    if ($detail -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 .:_-]{0,140}$') { $detail = 'ProbeFailed' }
+    Stop-PbzInstall 'UNSUPPORTED_BUILD' "$Store 的 52 图存档接口未通过兼容检查（$detail）。请导出诊断。" $game
 }
 
 function Test-PbzLegacySteamArenaMapBase {
@@ -48,7 +74,8 @@ function Test-PbzEpicCheckpointInterface($Parser) {
 
 function Select-PbzCheckpointPayload($Data) {
     $required = @('main.lua','ArenaScenes.lua','PlayerProfile.lua','TitleSession.lua','Challenge.lua',
-        'StockCheckpoint.lua','SaveBarrier.lua','MeiGuHuOriginalEvents.lua','PBZSaveBarrier.dll','StockArenaPresets.json')
+        'StockCheckpoint.lua','SaveBarrier.lua','MeiGuHuOriginalEvents.lua','PBZDreamPressureNative.dll',
+        'PBZSaveBarrier.dll','StockArenaPresets.json')
     $prefix = 'ue4ss/Mods/PBZTestArena/Scripts/'
     foreach ($name in $required) {
         if (!$data.files.($prefix + $name)) { throw "原版地图内测缺少文件 $name。" }

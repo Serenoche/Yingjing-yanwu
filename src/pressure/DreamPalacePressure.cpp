@@ -9,10 +9,31 @@
 #include <cstring>
 
 namespace {
-// Steam CL-302256_JKS-17280. The overlay also verifies the game file hash.
-constexpr DWORD GameTimestamp = 0x6ae7ae3f;
-constexpr DWORD GameImageSize = 0x1e0bb000;
-constexpr std::size_t EvaluatorVtable = 0x0bf82148;
+struct GameProfile {
+    DWORD timestamp;
+    DWORD imageSize;
+    std::size_t evaluatorVtable;
+    std::size_t tick;
+    std::size_t readout;
+    std::size_t makeWeak;
+    std::size_t resolveWeak;
+    std::size_t findSession;
+    std::size_t readoutEntry;
+    std::size_t readoutReturn;
+    std::size_t aiQueryCall;
+    unsigned char aiQueryBytes[11];
+};
+
+constexpr GameProfile GameProfiles[] = {
+    // Steam CL-302256_JKS-17280.
+    {0x6ae7ae3f, 0x1e0bb000, 0x0bf82148, 0x064eecf0, 0x064e5480, 0x0166e900,
+     0x01672710, 0x064de640, 0x064e5660, 0x064e57ad, 0x064e26fa,
+     {0xe8,0x61,0x2f,0x00,0x00,0xf3,0x0f,0x10,0x44,0x24,0x28}},
+    // Steam CL-304629_JKS-17496.
+    {0x6b072f6d, 0x1d40b000, 0x0bf6c458, 0x064b8ea0, 0x064af7d0, 0x01670f70,
+     0x01674d80, 0x064a8b50, 0x064af9b0, 0x064afafd, 0x064acc0a,
+     {0xe8,0xa1,0x2d,0x00,0x00,0xf3,0x0f,0x10,0x44,0x24,0x28}},
+};
 constexpr std::size_t EvaluatorReadoutSlot = 0x2b8;
 constexpr std::size_t EvaluatorTickSlot = 0x2c0;
 constexpr std::size_t EvaluatorRaw = 0x70;
@@ -84,6 +105,7 @@ ReadoutFunction originalReadout;
 void (*makeWeak)(WeakObject*, void* const*);
 void* (*resolveWeak)(const WeakObject*);
 int (*findSession)(void*, std::uint32_t, const WeakObject*);
+void* evaluatorVtable;
 void* nativeReadoutReturn;
 void* aiQueryReturn;
 std::array<Binding, 16> bindings{};
@@ -281,26 +303,35 @@ Readout* readPressure(void* evaluator, Readout* output) {
 
 bool installPressure() {
     void* image = GetModuleHandleW(nullptr);
-    if (!matchesImage(image, GameTimestamp, GameImageSize)) return false;
+    const GameProfile* profile = nullptr;
+    for (const auto& candidate : GameProfiles) {
+        if (matchesImage(image, candidate.timestamp, candidate.imageSize)) {
+            profile = &candidate;
+            break;
+        }
+    }
+    if (!profile) return false;
     if (gameThread) return isGameThread();
-    originalTick = checked<TickFunction>(image, 0x064eecf0,
+    originalTick = checked<TickFunction>(image, profile->tick,
         {0x48,0x8b,0xc4,0x55,0x41,0x55,0x41,0x56,0x48,0x8d,0x68,0xa1});
-    originalReadout = checked<ReadoutFunction>(image, 0x064e5480,
+    originalReadout = checked<ReadoutFunction>(image, profile->readout,
         {0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x6c,0x24,0x18,0x56,0x57});
-    makeWeak = checked<decltype(makeWeak)>(image, 0x0166e900,
+    makeWeak = checked<decltype(makeWeak)>(image, profile->makeWeak,
         {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x12,0x48,0x8b,0xd9});
-    resolveWeak = checked<decltype(resolveWeak)>(image, 0x01672710,
+    resolveWeak = checked<decltype(resolveWeak)>(image, profile->resolveWeak,
         {0x44,0x8b,0x49,0x04,0x45,0x85,0xc9,0x74,0x48,0x8b,0x01,0x85});
-    findSession = checked<decltype(findSession)>(image, 0x064de640,
+    findSession = checked<decltype(findSession)>(image, profile->findSession,
         {0x48,0x89,0x5c,0x24,0x10,0x56,0x57,0x41,0x56,0x48,0x83,0xec});
-    auto* readoutEntry = checked<void*>(image, 0x064e5660,
+    auto* readoutEntry = checked<void*>(image, profile->readoutEntry,
         {0x4c,0x8b,0xdc,0x53,0x55,0x48,0x81,0xec,0xc8,0x00,0x00,0x00});
-    auto* queryCall = checked<std::byte*>(image, 0x064e26fa,
-        {0xe8,0x61,0x2f,0x00,0x00,0xf3,0x0f,0x10,0x44,0x24,0x28});
-    nativeReadoutReturn = static_cast<std::byte*>(image) + 0x064e57ad;
-    auto& readoutSlot = field<void*>(image, EvaluatorVtable + EvaluatorReadoutSlot);
-    auto& tickSlot = field<void*>(image, EvaluatorVtable + EvaluatorTickSlot);
-    if (!originalTick || !originalReadout || !makeWeak || !resolveWeak || !findSession || !readoutEntry || !queryCall
+    auto* queryCall = checked<std::byte*>(image, profile->aiQueryCall, profile->aiQueryBytes);
+    auto* readoutCall = checked<std::byte*>(image, profile->readoutReturn - 6,
+        {0xff,0x90,0xb8,0x02,0x00,0x00,0x48,0x8b,0xd0});
+    auto* vtable = static_cast<std::byte*>(image) + profile->evaluatorVtable;
+    auto& readoutSlot = field<void*>(vtable, EvaluatorReadoutSlot);
+    auto& tickSlot = field<void*>(vtable, EvaluatorTickSlot);
+    if (!originalTick || !originalReadout || !makeWeak || !resolveWeak || !findSession || !readoutEntry
+        || !queryCall || !readoutCall
         || readoutSlot != reinterpret_cast<void*>(originalReadout) || tickSlot != reinterpret_cast<void*>(originalTick)) {
         return false;
     }
@@ -311,6 +342,8 @@ bool installPressure() {
                            reinterpret_cast<LPCWSTR>(&tickPressure), &pinned)) return false;
     DWORD oldProtection;
     if (!VirtualProtect(&readoutSlot, 2 * sizeof(void*), PAGE_READWRITE, &oldProtection)) return false;
+    evaluatorVtable = vtable;
+    nativeReadoutReturn = readoutCall + 6;
     aiQueryReturn = queryCall + 5;
     gameThread = GetCurrentThreadId();
     InterlockedExchangePointer(&readoutSlot, reinterpret_cast<void*>(readPressure));
@@ -330,15 +363,13 @@ std::int64_t bindActor(void* subsystem, void* boss, PressureRule rule, bool obse
     if (!session) return 0;
     auto* evaluator = evaluatorFor(session);
     if (!evaluator) return -3;
-    void* image = GetModuleHandleW(nullptr);
-    auto* vtable = static_cast<std::byte*>(image) + EvaluatorVtable;
-    if (field<void*>(evaluator, 0) != vtable) return -3;
+    if (field<void*>(evaluator, 0) != evaluatorVtable) return -3;
     auto* profile = field<void*>(session, SessionProfile);
     if (!ownsEvaluator(subsystem, profile, evaluator)) return -5;
     const auto& shadows = field<EvaluatorArray>(profile, ProfileShadows);
     for (int index = 0; index < shadows.size; ++index) {
         auto* shadow = shadows.data[index];
-        if (shadow && (field<void*>(shadow, 0) != vtable || !ownsEvaluator(subsystem, profile, shadow))) return -5;
+        if (shadow && (field<void*>(shadow, 0) != evaluatorVtable || !ownsEvaluator(subsystem, profile, shadow))) return -5;
     }
 
     Binding* available = nullptr;

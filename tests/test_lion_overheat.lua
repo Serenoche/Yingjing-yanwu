@@ -90,7 +90,8 @@ local function boss()
     return actor
 end
 
-local overheat = require("LionOverheat")
+-- Keep the retired private-binding fixture runnable from the repository root.
+local overheat = assert(loadfile("src/runtime/release_210/checkpoint/LionOverheat.lua"))()
 local first, second = { id = "BP_Monster_LionDancer" }, { id = "BP_Monster_LionDancer_P2" }
 assert(overheat.required(first) and overheat.required(second) and not overheat.required({ id = "other" }))
 local function finish(run, entry, actor)

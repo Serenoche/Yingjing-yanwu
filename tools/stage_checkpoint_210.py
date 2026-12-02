@@ -1,4 +1,4 @@
-"""Stage the 2.1.0 native checkpoint runtime and presets."""
+"""Stage the 2.1.x native checkpoint runtime and presets."""
 
 from hashlib import sha256
 import json
@@ -19,9 +19,10 @@ PRESETS = "StockArenaPresets.json"
 PLAYABLE_SLOTS = 52
 RUNTIME_DIR = "NativeEnemyRuntime"
 SCRIPTS_DIR = Path("ue4ss/Mods/PBZTestArena/Scripts")
+ASCII_JUNCTION_MODULE = "PBZRuntimePath.lua"
 ITEM_MODULES = ("ArenaItems.lua", "ArenaItemActors.lua")
 PALACE_MODULES = ("DreamPalacePlacement.lua",)
-ARENA_MODULES = ("ArenaTerrain.lua", "ArenaBossMechanics.lua", "LionOverheat.lua")
+ARENA_MODULES = ("ArenaTerrain.lua", "ArenaBossMechanics.lua")
 EQUIPMENT_MODULES = ("ArenaEquipmentMenu.lua", "WeaponEnhancement.lua", "WeaponSoul.lua")
 TRAINING_DUMMY_MODULES = ("TrainingDummy.lua", "TrainingDummyDamage.lua", "TrainingDummyHud.lua")
 XIGU_MODULES = ("PengMengScene.lua", "XiguBossArena.lua", "XiguBossRecovery.lua",
@@ -38,6 +39,14 @@ MENU_MODULES = ("ArenaGalleryData.lua", "ArenaMenuCatalog.lua", "ArenaMenuData.l
                 "ArenaMusicPanel.lua", "ArenaSetupFlow.lua", "ArenaSetupMenu.lua")
 PLAYER_MODULES = ("PlayerCustom.lua", "PlayerCustomSlider.lua", "PlayerCustomStats.lua")
 MENU_BACKGROUNDS = tuple(f"arena-background-{page}.png" for page in ("music", "scene", "target", "character"))
+CHECKPOINT_ARTWORK = (
+    "MenuTitleArena.png", "MenuTitleChallenge.png", "MenuTitleDream.png",
+    "MenuTitleModFeatures.png", "MenuTitlePractice.png", "MenuTitleTest.png",
+    "DreamPalaceEdgeMask.png", "DreamPalaceFailureTitle.png", "DreamPalaceResultFade.png",
+    "BloodyPalaceRankJia.png", "BloodyPalaceRankYi.png", "BloodyPalaceRankBing.png",
+    "BloodyPalaceRankDing.png", "BloodyPalaceRankWu.png",
+    "BloodyPalaceEndingRedInk.png", "BloodyPalaceEndingTitle.png",
+)
 
 
 def read_sources(entries):
@@ -57,7 +66,7 @@ def read_sources(entries):
 
 def read_menu_backgrounds(entries, directory):
     if entries.keys() != set(MENU_BACKGROUNDS):
-        raise ValueError("Invalid 2.1.0 menu background manifest")
+        raise ValueError("Invalid checkpoint menu background manifest")
     artwork = {}
     for name, expected in entries.items():
         path = directory / name
@@ -75,7 +84,7 @@ def write_files(directory, files):
         destination.write_bytes(content)
 
 
-def installer_check():
+def installer_check(*, include_ascii_junction=True):
     template = (ROOT / "src/installer/CheckpointPayload.ps1").read_text(encoding="utf-8-sig")
     required = "'PBZSaveBarrier.dll','StockArenaPresets.json')"
     if template.count(required) != 1:
@@ -86,7 +95,10 @@ def installer_check():
              *XIGU_MODULES, *FOREST_MODULES,
              *LUJIACUN_MODULES, *PANGZHEN_MODULES, *MEIGUHU_MODULES, *XIMENG_MODULES, *DUANHUN_MODULES,
              *ZHENGDAODAYING_MODULES, *JIALONGSHAN_MODULES,
-             *MENU_MODULES, *PLAYER_MODULES, "InputActionHint.lua", *(f"UiAssets/{name}" for name in MENU_BACKGROUNDS))
+             *MENU_MODULES, *PLAYER_MODULES, "InputActionHint.lua",
+             *CHECKPOINT_ARTWORK, *(f"UiAssets/{name}" for name in MENU_BACKGROUNDS))
+    if include_ascii_junction:
+        extra = (ASCII_JUNCTION_MODULE, *extra)
     names = ",\n        ".join(repr(name) for name in extra)
     return template.replace(required, required[:-1] + ",\n        " + names + ")").encode("utf-8-sig")
 
@@ -100,15 +112,16 @@ def load_runtime_sources():
     native_scene_modules = (XIGU_MODULES + FOREST_MODULES + LUJIACUN_MODULES
                             + PANGZHEN_MODULES + MEIGUHU_MODULES + XIMENG_MODULES + DUANHUN_MODULES
                             + ZHENGDAODAYING_MODULES + JIALONGSHAN_MODULES)
-    if (profile["schemaVersion"] != 2 or profile["version"] != "2.1.0" or manifest["schemaVersion"] != 1
+    if (profile["schemaVersion"] != 2 or not re.fullmatch(r"2\.1\.[0-9]+", profile["version"])
+            or manifest["schemaVersion"] != 1
             or manifest.keys() != {"schemaVersion", "flows", "menuBackgrounds"}
             or manifest["flows"].keys() != {"checkpoint"}
             or profile["runtimeModules"] != {"checkpoint": len(checkpoint)}
-            or not {"HuaShanSquad.lua", "GauntletTravel.lua", "TieYuCombo.lua"} <= checkpoint.keys()
+            or not {"HuaShanSquad.lua", "GauntletTravel.lua", "TieYuCombo.lua", ASCII_JUNCTION_MODULE} <= checkpoint.keys()
             or not set(native_scene_modules + MENU_MODULES + PLAYER_MODULES + ITEM_MODULES + PALACE_MODULES
                        + ARENA_MODULES + EQUIPMENT_MODULES + TRAINING_DUMMY_MODULES) <= checkpoint.keys()
             or background_hashes.keys() != set(MENU_BACKGROUNDS)):
-        raise ValueError("Invalid 2.1.0 runtime source profile")
+        raise ValueError("Invalid 2.1.x runtime source profile")
 
     return profile, manifest, read_sources(checkpoint)
 

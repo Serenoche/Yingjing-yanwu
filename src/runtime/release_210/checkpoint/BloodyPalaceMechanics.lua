@@ -1,6 +1,7 @@
 local SpawnClass = require("SpawnClass")
 local SceneArena = require("SceneArena")
 local Terrain = require("ArenaTerrain")
+local ArenaBossMechanics = require("ArenaBossMechanics")
 local Mechanics = {}
 local Session = {}
 Session.__index = Session
@@ -10,12 +11,15 @@ local PLAYER_HEALTH = "/Game/RenewalContent/Prototypes/Character/BP_RenewalPlaye
 local ZUO = "/PBZCombatAsset/ActorData/Mobs/054_ZuoShang/"
 local ZUO_SHANG = "BP_Monster_ZuoShang_Ending"
 local MO_YUAN = "BP_Monster_MoTian"
+local YUBI = "BP_Monster_YuBi"
+local YUBI_EDGE_MARGIN, YUBI_EDGE_GRACE, YUBI_SKILL_GRACE = 1000, 2, 6
+local YUBI_FALL_DEPTH, YUBI_EMERGENCY_DEPTH, YUBI_FALL_GRACE = 500, 1100, .35
 local VANISH_GRACE, DISSOLVE_HOLD = .45, 2.0
 local ZERO, FLAT = { X = 0, Y = 0, Z = 0 }, { Pitch = 0, Yaw = 0, Roll = 0 }
 local CLEAR, WORLD_STATIC = { R = 0, G = 0, B = 0, A = 0 }, { 0 }
 local BOMB_MESHES = { M087 = "BombMan", M088 = "BombMan_Bing", M089 = "BombMan_Du" }
 local LEASH = { [ZUO_SHANG] = true, BP_Monster_ZuoShang_P2 = true, [MO_YUAN] = true,
-    BP_Monster_YuCong_FirstTime = true, BP_Monster_MuXiaoKui_P2 = true, BP_Monster_YuBi = true,
+    BP_Monster_YuCong_FirstTime = true, BP_Monster_MuXiaoKui_P2 = true, [YUBI] = true,
     BP_Monster_LeiDang = true, BP_Monster_LeiDang_P2 = true,
     BP_Monster_AHua_GuiTouDao = true, BP_Monster_ChiLian_P2 = true, BP_Monster_WuLengShuang = true,
     BP_Monster_FemaleVessel_YuDing = true, BP_Monster_FengXueDaoKe = true }
@@ -89,6 +93,7 @@ function Session:bind(actor, id, ground)
         self.bosses[actor:GetAddress()] = { actor = actor, id = id, ground = ground }
     else
         self.boss = actor
+        if self.yuBi then self.bossGround = ground end
     end
 end
 
@@ -402,11 +407,16 @@ function Mechanics.new(pawn, gameplay, system, scene, stage, hasNextStage, ordin
     local self = setmetatable({ id = id, pawn = pawn, gameplay = gameplay, world = world,
         actors = {}, borrowed = {}, bosses = {}, hooks = {}, ordinary = ordinary, xigu = xigu,
         scene = scene, system = system, authoredAnchors = authoredAnchors,
-        externalRecovery = ordinary and scene.bossRecovery }, Session)
+        externalRecovery = ordinary and scene.bossRecovery, yuBi = not ordinary and id == YUBI }, Session)
     local ok, ready, reason = pcall(function()
         if self.externalRecovery then return createAnchors(self, gameplay, system, scene) end
         local bounds, why = self:prepareArenaBounds(system, scene)
         if not bounds then return false, why end
+        if self.yuBi then
+            local ready, reason = ArenaBossMechanics.prepareYuBiMarker(pawn, gameplay, world, self.center, self.actors)
+            if ready then log("YuBi floor=60 phase snap point prepared") end
+            return ready, reason
+        end
         if leiDang then
             return watchLeiDangRefill(self)
         elseif zuoShang then
@@ -429,6 +439,7 @@ local function recover(self, actor, at, destination, label)
         local movement = actor.CharacterMovement
         if valid(movement) then movement:StopMovementImmediately() end
         log(("boss mechanic returned %s from %.0f,%.0f,%.0f"):format(label, x, y, z))
+        return true
     end
 end
 
@@ -464,6 +475,40 @@ function Session:recoverBoss(boss, ground, label)
     end
 end
 
+function Session:recoverYuBi(boss, now)
+    local location = boss:K2_GetActorLocation()
+    local at = { X = location.X, Y = location.Y, Z = location.Z }
+    local capsule = boss.CapsuleComponent
+    if not valid(capsule) then return end
+    local halfHeight = capsule:GetScaledCapsuleHalfHeight()
+    local depth = self.center.Z - (at.Z - halfHeight)
+    local reason, grace
+    if depth >= YUBI_FALL_DEPTH then
+        reason, grace = "fall", depth >= YUBI_EMERGENCY_DEPTH and 0 or YUBI_FALL_GRACE
+    elseif Terrain.distanceToBoundarySquared(at, self.scene) >= YUBI_EDGE_MARGIN^2 then
+        local movement = boss.CharacterMovement
+        local mode = valid(movement) and movement.MovementMode
+        local usingSkill = mode == 3 or mode == 5 or mode == 6 or valid(boss:GetCurrentMontage())
+        reason, grace = "boundary", usingSkill and YUBI_SKILL_GRACE or YUBI_EDGE_GRACE
+    else
+        self.yuBiReturnReason, self.yuBiOutsideSince = nil, nil
+        return
+    end
+    if self.yuBiReturnReason ~= reason then
+        self.yuBiReturnReason, self.yuBiOutsideSince = reason, now
+    end
+    if now - self.yuBiOutsideSince < grace or now < (self.nextYuBiReturn or 0) then return end
+    self.nextYuBiReturn = now + .5
+    local ground = self.bossGround and self:recoveryGround(self.bossGround, boss)
+    ground = ground or self:recoveryGround(self.center, boss)
+    if not ground then return end
+    local destination = { X = ground.X, Y = ground.Y, Z = ground.Z + halfHeight + 6 }
+    if recover(self, boss, at, destination, "YuBi floor=60 reason=" .. reason) then
+        self.yuBiReturnReason, self.yuBiOutsideSince = nil, nil
+        self.nextYuBiReturn = now + 1
+    end
+end
+
 function Session:update(now)
     -- XiGu arenas with authored recovery bounds are monitored by XiguBossRecovery.
     if self.externalRecovery then return end
@@ -480,6 +525,10 @@ function Session:update(now)
         return
     end
     if not livingInArena(self.boss, self.world) then return end
+    if self.yuBi then
+        self:recoverYuBi(self.boss, now)
+        return
+    end
     self:recoverBoss(self.boss, self.landing or self.center, "boss")
     if self.safeReturn then
         local at = pawn:K2_GetActorLocation()

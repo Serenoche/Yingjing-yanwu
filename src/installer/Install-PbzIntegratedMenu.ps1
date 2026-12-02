@@ -20,6 +20,7 @@ try {
 . (Join-Path $PSScriptRoot 'PBZInstallRecovery.ps1')
 . (Join-Path $PSScriptRoot 'PBZRuntimeRepair.ps1')
 . (Join-Path $PSScriptRoot 'PortablePaths.ps1')
+. (Join-Path $PSScriptRoot 'AsciiJunction.ps1')
 . (Join-Path $PSScriptRoot 'SharedRuntime.ps1')
 . (Join-Path $PSScriptRoot 'ArenaMaps.ps1')
 $script:pbzTransaction = $null
@@ -48,7 +49,7 @@ if (!$GameExe -and $SteamRoot) { $GameExe = Join-Path $SteamRoot 'steamapps/comm
 if (!$GameExe) {
     $candidates = @(Get-PbzGameCandidates)
     if ($candidates.Count -ne 1) { throw '请在安装器中选择游戏平台和 PBZ.exe。' }
-    $GameExe = $candidates[0].GameExe
+    $GameExe = $candidates[0].EntryGameExe
 }
 $layout = Resolve-PbzGameLayout $GameExe
 if ($ExpectedGameExe -and $layout.GameExe -ine $ExpectedGameExe) {
@@ -98,10 +99,7 @@ function Ensure-Directory([string] $Path) {
 
 function Get-Hash([string] $Path) {
     Assert-OrdinaryPath $Path
-    $stream=[IO.File]::OpenRead($Path)
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
-    finally { $sha.Dispose(); $stream.Dispose() }
+    return Get-PbzFileSha256 $Path
 }
 
 function Assert-Hash([string] $Path, [string] $Expected) {
@@ -240,16 +238,18 @@ function Lua-String([string] $Value) {
 }
 
 function New-Config([string] $SavePath) {
+    $entryConfig = Get-PbzAsciiRuntimeConfig
     return @"
 return {
     version = 2,
     platform = $(Lua-String $layout.Store.ToLowerInvariant()),
     mapFlow = "native-checkpoint",
     owner = $(Lua-String $owner),
-    profile = $(Lua-String $profile),
-    savePath = $(Lua-String $SavePath),
+    profile = $(Lua-String (ConvertTo-PbzRuntimePath $profile)),
+    savePath = $(Lua-String (ConvertTo-PbzRuntimePath $SavePath)),
     gameSha256 = $(Lua-String $actualGameHash),
-    loadoutMemoryPath = $(Lua-String (Join-Path $preferences 'PBZLoadout.tsv')),
+    loadoutMemoryPath = $(Lua-String (ConvertTo-PbzRuntimePath (Join-Path $preferences 'PBZLoadout.tsv'))),
+$entryConfig
     trainingSlot = "PBZArenaIntegratedTraining",
     cyclePrefix = "PBZArenaIntegratedCycle",
     defaultPlayerCycle = 6,
@@ -420,18 +420,18 @@ Assert-OrdinaryPath $platform
 Assert-OrdinaryPath $game
 Assert-OrdinaryPath $save
 Assert-NotRunning
-if (!$Uninstall) { Assert-PbzLuaGamePath $layout }
+$asciiJunction = Get-PbzAsciiJunction -Skip:$Uninstall
 $script:pbzInstallerStage = 'package'
 Assert-OrdinaryPath $integratedRoot
 Assert-Payload
 $script:pbzInstallerStage = 'game_version'
 $pendingReceipt=Join-Path $active 'Mods/PBZTestArena/.PBZTestArenaPending-install.json'
 $actualGameHash=Get-Hash $game
-if (!$Uninstall -and !$Recover) {
-    if ($epic) {
-        if (Test-Path -LiteralPath (Join-Path $active 'Mods/PBZTestArena/.PBZEpicInternal-owner')) {
-            Stop-PbzInstall 'INTERNAL_BUILD_PRESENT' '检测到旧的 Epic 隔离内测。请运行原内测包里的「还原」入口，再检查安装。'
-        }
+if (!$Uninstall -and !$Recover -and $epic) {
+    if (Test-Path -LiteralPath (Join-Path $active 'Mods/PBZTestArena/.PBZEpicInternal-owner')) {
+        Stop-PbzInstall 'INTERNAL_BUILD_PRESENT' '检测到旧的 Epic 隔离内测。请运行原内测包里的「还原」入口，再检查安装。'
+    }
+    if ($actualGameHash -ceq $epicGameHash) {
         $script:pbzInstallerStage = 'package'
         $requirementsPath = Join-Path $PSScriptRoot 'EpicNativeRequirements.json'
         Assert-OrdinaryPath $requirementsPath
@@ -442,8 +442,6 @@ if (!$Uninstall -and !$Recover) {
         if (@(Check-NativeFile $game $requirements).Count) {
             Stop-PbzInstall 'UNSUPPORTED_BUILD' '这个 Epic 游戏版本暂无法适配。请在 Epic 中验证游戏文件并检查是否有新版演武安装包。仍失败时请导出诊断。' $game
         }
-    } elseif ($actualGameHash -cnotin @($expectedGameHash,$legacyGameHash)) {
-        Stop-PbzInstall 'UNSUPPORTED_BUILD' '这个 Steam 游戏版本暂无法适配。请验证游戏文件并检查是否有新版演武安装包。仍失败时请导出诊断。' $game
     }
 }
 $script:pbzInstallerStage = 'package'
@@ -472,7 +470,13 @@ if (!$Uninstall -and !$Recover) {
         $stockLegacySteam = $true
         $script:pbzInstallerStage = 'package'
     }
-    if (!($stockSteam -or $stockLegacySteam -or ($stockEpic -and (Test-PbzEpicCheckpointInterface $checkpoint.referenceParser)))) {
+    $compatibleGame = $false
+    if (!$stockSteam -and !$stockLegacySteam -and !$stockEpic) {
+        $script:pbzInstallerStage = 'game_version'
+        $compatibleGame = Test-PbzCompatibleCheckpoint $checkpointAdmission $layout.Store
+    }
+    if (!($stockSteam -or $stockLegacySteam -or $compatibleGame -or
+          ($stockEpic -and (Test-PbzEpicCheckpointInterface $checkpoint.referenceParser)))) {
         $script:pbzInstallerStage = 'game_version'
         Stop-PbzInstall 'UNSUPPORTED_BUILD' '这个游戏版本未通过 52 图原版存点检查。请验证游戏文件，仍失败时请导出诊断。' $game
     }
@@ -493,6 +497,9 @@ $prior = Get-PreviousState -ForInstall:(!$Uninstall -and !$Repair)
 if ($Uninstall -and $prior.installed) { $checkpointFlow = $prior.mapFlow }
 $script:pbzInstallerStage = 'loader'
 $shared = Test-PbzSharedRuntime $prior
+if ($asciiJunction -and $shared) {
+    Stop-PbzInstall 'ALIAS_LOADER_CONFLICT' '英文联接兼容内测需要随包的 UE4SS。检测到其他 UE4SS，请保留现有前置并导出诊断。' $platform
+}
 if ($KeepExistingLoader -and !$shared -and !$Uninstall) {
     Stop-PbzInstall 'LOADER_CONFLICT' '原 UE4SS 在检查后发生变化。请重新点击「检查安装」，再选择安装方式。'
 }
@@ -579,6 +586,7 @@ try {
     $maps = New-PbzMapTransaction $prior $mapPayload
     $loaderBridges = New-PbzLoaderBridgeTransaction $prior $loaderBridgePayload
     if ($Uninstall -and (!$prior -or !$prior.installed)) { throw 'No owned persistent menu installation was found.' }
+    Assert-PbzAsciiJunction
     Assert-PbzInstallAccess $false $maps $loaderBridges
     $script:pbzInstallerStage = 'backup'
     $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
@@ -629,6 +637,7 @@ try {
     Assert-Hash $save $beforeHash
     Assert-PreviousRuntime $prior -AllowMissingMod:$missing -ReplaceMod:$Install
     $script:pbzInstallerStage = 'commit'
+    Assert-PbzAsciiJunction
     Set-PbzMapTransaction $maps $run
     Set-PbzLoaderBridgeTransaction $loaderBridges $run
     Assert-Hash $save $beforeHash
@@ -688,6 +697,7 @@ try {
     Write-NewText (Join-Path $run 'Result.json') (([ordered]@{operation=$operationName;success=$true;
         sourceSha256=$report.sourceSha256;outputSha256=$report.outputSha256;runtimeBackup=$movedActive;proxyBackup=$movedProxy;
         gameStarted=$false}) | ConvertTo-Json -Depth 5)
+    Assert-PbzAsciiJunction
     Complete-PbzTransaction 'TransactionComplete.json'
     if ($Uninstall) { Write-Output "Uninstall completed; dedicated saves and reports were retained. PBZ was not started. Backup: $run" }
     else { Write-Output "Install completed. PBZ was not started. Backup: $run" }
