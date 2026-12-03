@@ -228,7 +228,7 @@ function Arena.new(pawn,gameplay,system,ground,rotation,scene)
  end
  local world=SceneArena.runtimeWorld(pawn)
  if not valid(world)then return nil,'等待白赤练场地所属关卡' end
- local self=setmetatable({pawn=pawn,gameplay=gameplay,world=world,actors={},owned={},spawners={},snakes={},
+ local self=setmetatable({pawn=pawn,gameplay=gameplay,world=world,actors={},owned={},spawners={},snakes={},bosses={},
    markerClasses={classes[CENTER],classes[SPAWNER]},snakeClass=classes[SNAKE],closed=false,nextAt=0},Session)
  if scene.nativeSnake then
   local stock,why=require('ForestSnakeMarkers').bind(pawn,gameplay,system,world,scene,classes[CENTER],classes[SPAWNER])
@@ -287,7 +287,21 @@ end
 
 function Session:bind(actor)
  assert(not self.closed and inWorld(actor,self.world),'白赤练本场角色身份不匹配')
- self.boss=actor
+ self.bosses[actor:GetAddress()] = {actor=actor}
+end
+
+local function traceBoss(record,center)
+ local boss=record.actor
+ if not valid(boss)or not valid(boss.Mesh)then return end
+ local anim=boss.Mesh:GetAnimInstance()
+ local montage=valid(anim)and anim:GetCurrentActiveMontage()or nil
+ local name=valid(montage)and montage:GetFName():ToString()or''
+ if name~=record.lastMontage and name:find('ChiLian_P2_CA_03',1,true)then
+  local p=copy(boss:K2_GetActorLocation())
+  log(('CA03 active; boss=%.1f %.1f %.1f; SnapCenter=%.1f %.1f %.1f')
+   :format(p.X,p.Y,p.Z,center.X,center.Y,center.Z))
+ end
+ record.lastMontage=name
 end
 
 function Session:update(pawn,now)
@@ -302,17 +316,7 @@ function Session:update(pawn,now)
  end
  local conflict=markerConflict(self)
  assert(not conflict,conflict)
- if valid(self.boss)and valid(self.boss.Mesh)then
-  local anim=self.boss.Mesh:GetAnimInstance()
-  local montage=valid(anim)and anim:GetCurrentActiveMontage()or nil
-  local name=valid(montage)and montage:GetFName():ToString()or''
-  if name~=self.lastMontage and name:find('ChiLian_P2_CA_03',1,true)then
-   local p=copy(self.boss:K2_GetActorLocation())
-   log(('CA03 active; boss=%.1f %.1f %.1f; SnapCenter=%.1f %.1f %.1f')
-    :format(p.X,p.Y,p.Z,self.centerPosition.X,self.centerPosition.Y,self.centerPosition.Z))
-  end
-  self.lastMontage=name
- end
+ for _,record in pairs(self.bosses)do traceBoss(record,self.centerPosition)end
 end
 
 function Session:owns(actor)
@@ -341,7 +345,9 @@ function Session:close()
  for _,spawner in ipairs(self.spawners)do
   if inWorld(spawner,self.world)then attempt(function()spawner:DespawnSnake()end)end
  end
- if inWorld(self.boss,self.world)then attempt(function()self.boss:DeactivateWires()end)end
+ for _,record in pairs(self.bosses)do
+  if inWorld(record.actor,self.world)then attempt(function()record.actor:DeactivateWires()end)end
+ end
  for _,snake in pairs(self.snakes)do if inWorld(snake,self.world)then attempt(function()snake:K2_DestroyActor()end)end end
  -- Reverse creation order so the native center unregisters first.
  for i=#self.actors,1,-1 do local actor=self.actors[i]

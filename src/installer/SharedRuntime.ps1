@@ -252,7 +252,7 @@ function Invoke-PbzSharedRuntime($Prior) {
             $state=[ordered]@{version=3;owner=$owner;installKind='shared-v1';installed=$true;
                 installedAt=(Get-Date).ToUniversalTime().ToString('o');launcherRoot=$root;gameExe=$game;savePath=$save;
                 profile=$profile;userSid=$UserSid;privateManifestSha256=$privateReceipt;mapFlow=$checkpointFlow;runtimeHashes=$hashes;
-                sharedDependencies=$dependencies;mapHashes=$maps.Next;loaderBridgeHashes=$loaderBridges.Next;backup=$run;loaderRetained=$true;otherModsRetained=$true}
+                sharedDependencies=$dependencies;mapHashes=$maps.Next;parkedCoreInputs=$maps.Parked;loaderBridgeHashes=$loaderBridges.Next;backup=$run;loaderRetained=$true;otherModsRetained=$true}
         }else{
             $state=[ordered]@{version=3;owner=$owner;installKind='shared-v1';installed=$false;
                 uninstalledAt=(Get-Date).ToUniversalTime().ToString('o');privateManifestSha256=$prior.privateManifestSha256;

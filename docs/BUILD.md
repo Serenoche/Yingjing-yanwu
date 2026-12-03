@@ -87,7 +87,7 @@ python tools/data/test_generate_runtime_data.py
 
 前一条只写 `src/runtime/Scripts` 内四个生成文件，包含测试场杂兵名单。`--check` 只比较。更多约束见 [数据生成器说明](../tools/data/README.md)。
 
-## 2.1.x 运行时暂存
+## 原版存点运行时暂存
 
 [发行配置](../RELEASE_PROFILE.json)指定当前版本和运行时清单。暂存按清单校验原版存点 Lua、预设和本地素材，并写入一个新目录。
 

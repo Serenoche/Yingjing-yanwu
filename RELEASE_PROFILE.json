@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
-  "version": "2.1.4",
+  "version": "2.2.0",
   "profile": "windows-x64-checkpoint-source",
   "baseVersion": "2.0.3",
   "runtimeManifest": "src/runtime/release_210/Manifest.json",
   "runtimeModules": {
-    "checkpoint": 185
+    "checkpoint": 210
   },
   "nativeSources": {
     "barrier": "src/save_barrier",

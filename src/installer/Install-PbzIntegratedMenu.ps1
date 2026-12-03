@@ -483,6 +483,15 @@ if (!$Uninstall -and !$Recover) {
     Select-PbzCheckpointPayload $checkpoint
     $loaderBridgePayload = Get-PbzLoaderBridgePayload
     $mapPayload = Get-PbzSettlementAudioPayload
+    $consolidatedCore = $checkpoint.files.PSObject.Properties['ue4ss/Mods/PBZTestArena/Scripts/ArenaPakIntegrity.lua']
+    if (!$consolidatedCore -and $checkpoint.files.PSObject.Properties['ue4ss/Mods/PBZTestArena/Scripts/MingzhuMoYuan.lua']) {
+        $assets = Get-PbzMingzhuAssetPayload
+        foreach ($name in $assets.Keys) { $mapPayload[$name] = $assets[$name] }
+    }
+    if ($checkpoint.files.PSObject.Properties['ue4ss/Mods/PBZTestArena/Scripts/ArenaLimits.lua']) {
+        $components = if ($consolidatedCore) { Get-PbzConsolidatedPayload } else { Get-PbzArenaComponentPayload }
+        foreach ($name in $components.Keys) { $mapPayload[$name] = $components[$name] }
+    }
     $checkpointFlow = 'native-checkpoint'
 }
 if ($Uninstall -and (Test-Path -LiteralPath $pendingReceipt -PathType Leaf)) {
@@ -673,7 +682,7 @@ try {
         $state = [ordered]@{ version=2; owner=$owner; installed=$true; installedAt=(Get-Date).ToUniversalTime().ToString('o');
             launcherRoot=$root; gameExe=[IO.Path]::GetFullPath($game); savePath=[IO.Path]::GetFullPath($save);
             profile=[IO.Path]::GetFullPath($profile); userSid=$UserSid; privateManifestSha256=$privateReceipt;mapFlow=$checkpointFlow;
-            runtimeHashes=$hashes; mapHashes=$maps.Next; loaderBridgeHashes=$loaderBridges.Next; previousActiveBackup=$initialActive; previousProxyBackup=$initialProxy;
+            runtimeHashes=$hashes; mapHashes=$maps.Next; parkedCoreInputs=$maps.Parked; loaderBridgeHashes=$loaderBridges.Next; previousActiveBackup=$initialActive; previousProxyBackup=$initialProxy;
             previousProxySha256=$initialProxyHash; backup=$run }
         Write-PbzTransactionText $statePath ($state | ConvertTo-Json -Depth 8)
     } else {

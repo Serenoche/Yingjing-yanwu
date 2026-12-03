@@ -153,14 +153,20 @@ function Session:close()
     end
 end
 
-function Session:update(running)
+function Session:update(running, trackSupports)
     if self.finished then return end
+    local changed = false
     for _, slot in ipairs(self.slots) do
         if not slot.boss then
             local member = slot.dormant and currentPawn(slot, self.world) or slot.actor
-            if live(member, self.world) and member:IsAlive()
-                and (slot.running ~= running or address(slot.actor) ~= address(member)) then
+            local living = live(member, self.world) and member:IsAlive()
+            if trackSupports and (living == true) ~= (slot.supportLiving == true) then
+                slot.supportLiving, changed = living == true, true
+            end
+            local replaced = living and slot.dormant and address(slot.actor) ~= address(member)
+            if living and (slot.running ~= running or replaced) then
                 local memberAddress = member:GetAddress()
+                if trackSupports and replaced then changed = true end
                 if slot.dormant and not self.owned[memberAddress] then
                     CombatSpawn.clearStoryFlow(member)
                     self.owned[memberAddress] = true
@@ -171,6 +177,7 @@ function Session:update(running)
             end
         end
     end
+    return changed
 end
 
 function Session:nearPlayer(pawn, distance)

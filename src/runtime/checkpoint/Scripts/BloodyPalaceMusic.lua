@@ -53,7 +53,10 @@ local bosses = {
     BP_Monster_FengXueDaoKe = { region = "PangZhen", state = "FengXueDaoKe_Engage" },
 }
 
-function Music.cue(floor, stage)
+function Music.cue(floor, stage, player)
+    if stage.mingzhu then
+        return require("MingzhuBattleMusic").choose(stage, player, bosses.BP_Monster_MoTian)
+    end
     if not stage.regularMobs then return bosses[stage.members[1].id] end
     for index = #bands, 1, -1 do
         if floor >= bands[index].floor then return bands[index] end
@@ -90,7 +93,7 @@ local function eventPath(region)
 end
 
 local function statePath(region, state)
-    local group = "Mus_GamePlay_" .. region
+    local group = region == "VS2" and "Mus_GamePlay" or "Mus_GamePlay_" .. region
     local name = group .. "-" .. state
     return "/Game/Wwise/States/Mus/" .. group .. "/" .. name .. "." .. name
 end
@@ -206,7 +209,7 @@ function Music:prepareCue(cue, label)
 end
 
 function Music:prepare(floor, stage)
-    local cue = Music.cue(floor, stage)
+    local cue = Music.cue(floor, stage, self)
     if cue then self:prepareCue(cue, "floor=" .. floor) end
 end
 
@@ -386,7 +389,7 @@ function Music:beginCue(cue, now, label, duringResult)
 end
 
 function Music:play(floor, stageIndex, stage, now)
-    local cue = Music.cue(floor, stage)
+    local cue = Music.cue(floor, stage, self)
     if not cue then
         log(("no combat cue for floor=%d stage=%d"):format(floor, stageIndex))
         return

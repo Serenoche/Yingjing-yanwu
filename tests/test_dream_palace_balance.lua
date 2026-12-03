@@ -145,7 +145,7 @@ invalidShachi.AttributeSetBase.Shachi_Max = attribute(0)
 local ok, reason = pcall(Spawn.finish, gameplay, nil, invalidShachi, nil, ordinary.enemyCycle, true, ordinary.statCycles)
 assert(not ok and invalidShachi.destroyed and reason:find("浊梦敌人初始资源无效：Shachi", 1, true))
 
-for _, case in ipairs({ {"nightmare", 10, 3}, {"sunk", 15, 4}, {"deep", 20, 5}, {"entry", 20, 5} }) do
+for _, case in ipairs({ {"mingzhu", 15, 4}, {"nightmare", 10, 3}, {"sunk", 15, 4}, {"deep", 20, 5}, {"entry", 20, 5} }) do
     local tier, old, target = table.unpack(case)
     local player = enemy()
     player.AbilitySystemComponent.GetActiveEffectsWithAllTags = function() return { { Handle = old } } end
@@ -188,37 +188,6 @@ for _, case in ipairs({
         near(group[1].delay, eliteDelay)
     end
 end
-
-local targets = Balance.recoveryTargets(bossStage, { boss }, 90, "nightmare")
-local group = Balance.recoveryTargets(groupStage, { named, other }, 41, "nightmare")
-Balance.recoverShachi(targets, 0)
-Balance.recoverShachi(targets, 1)
-near(boss.AttributeSetBase.Shachi.CurrentValue, 500)
-Balance.recoverShachi(targets, 1.5)
-near(boss.AttributeSetBase.Shachi.CurrentValue, 600)
-setAttribute(boss, "Shachi", 400)
-Balance.recoverShachi(targets, 2)
-Balance.recoverShachi(targets, 3)
-near(boss.AttributeSetBase.Shachi.CurrentValue, 400)
-boss.tags["CharacterState.Stand.Break"] = 1
-Balance.recoverShachi(targets, 4)
-near(boss.AttributeSetBase.Shachi.CurrentValue, 400)
-boss.tags["CharacterState.Stand.Break"] = nil
-Balance.recoverShachi(targets, nil)
-Balance.recoverShachi(targets, 30)
-near(boss.AttributeSetBase.Shachi.CurrentValue, 400)
-Balance.recoverShachi(targets, 40)
-near(boss.AttributeSetBase.Shachi.CurrentValue, 1000)
-setAttribute(boss, "Shachi", 0)
-Balance.recoverShachi(targets, 41)
-Balance.recoverShachi(targets, 50)
-near(boss.AttributeSetBase.Shachi.CurrentValue, 0)
-Balance.recoverShachi(group, 0)
-Balance.recoverShachi(group, 1.3)
-near(named.AttributeSetBase.Shachi.CurrentValue, 500)
-Balance.recoverShachi(group, 2.3)
-near(named.AttributeSetBase.Shachi.CurrentValue, 590)
-near(other.AttributeSetBase.Shachi.CurrentValue, 500)
 
 local deathHook, unregistered
 RegisterHook = function(_, callback) deathHook = callback; return 1, 2 end

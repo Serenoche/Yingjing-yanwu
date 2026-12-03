@@ -122,6 +122,19 @@ function Session:update(pawn)
     local asc = pawn.AbilitySystemComponent
     local ascAddress = address(asc)
     if not ascAddress then return end
+    if not self.awakeningError then
+        local ok, err = pcall(function()
+            if not self.awakening then
+                self.awakening = require("HeiMoShangAwakening").new(pawn, self.privateGate)
+            end
+            self.awakening:update()
+        end)
+        if not ok then
+            self.awakeningError = true
+            if self.awakening then self.awakening:close() end
+            print("[PBZTestArenaNative] 黑魔伤觉醒修正未启用 " .. tostring(err) .. "\n")
+        end
+    end
     for _, permission in ipairs(self.permissions) do
         if permission.ownedAsc ~= ascAddress then permission.ownedAsc = nil end
         if asc:GetGameplayTagCount(permission.tag) == 0 then
@@ -141,6 +154,7 @@ end
 
 function Session:close()
     self.closed = true
+    if self.awakening then self.awakening:close() end
     if activeSession == self then activeSession = nil end
     local pawn = self.pawn
     for _, permission in ipairs(self.permissions) do

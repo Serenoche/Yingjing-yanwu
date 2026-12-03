@@ -1,4 +1,4 @@
-"""Assemble the 2.1.x native-checkpoint installer from verified local inputs."""
+"""Assemble the native-checkpoint installer from the release profile and verified local inputs."""
 
 from __future__ import annotations
 
@@ -9,9 +9,10 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 
+from arena_core import core_resources
 from build import INSTALLER_PROBE_DLL, INSTALLER_PROBE_HASH, ROOT, sha256, verify_installer_probe
 from build_checkpoint_native import PROBE
-from stage_checkpoint_210 import CHECKPOINT_ARTWORK, PRESETS, RUNTIME_DIR, SCRIPTS_DIR
+from stage_checkpoint_210 import CHECKPOINT_ARTWORK, MINGZHU_AI_INPUTS, PRESETS, RUNTIME_DIR, SCRIPTS_DIR
 
 
 HOST = "影境演武安装器.exe"
@@ -60,6 +61,50 @@ def local_file(root: Path, name: str) -> Path:
 def file_hashes(root: Path) -> dict[str, str]:
     return {path.relative_to(root).as_posix(): sha256(path)
             for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def add_containers(source: Path, runtime: Path, config: str, field: str, stems: tuple[str, ...]) -> None:
+    assets = read_json(ROOT / "config" / config)
+    expected = {f"{stem}.{ext}" for stem in stems for ext in ("ucas", "utoc", "pak")}
+    if set(assets) != expected:
+        raise ValueError(f"Incomplete asset manifest {config}")
+    for name, digest in assets.items():
+        copy_verified(source / name, runtime / "ArenaMaps" / name, digest)
+    path = runtime / "ArenaMaps.json"
+    manifest = read_json(path)
+    manifest[field] = assets
+    write_json(path, manifest)
+
+
+def add_mingzhu_assets(source: Path, runtime: Path) -> None:
+    add_containers(source, runtime, "MingzhuAssets.json", "mingzhuAssets",
+                   ("PBZMingzhuGuardR6", "PBZMingzhuHealR9", "PBZMingzhuHealGrantR9", "PBZMingzhuJingYeR12"))
+
+def add_consolidated_core(runtime):
+    core,hud,legacy=core_resources(ROOT)
+    for family, resources in (("ArenaCore",core),("ArenaComponents",hud)):
+        for name,digest in resources.items():
+            copy_verified(ROOT/"local-inputs"/family/name,runtime/"ArenaMaps"/name,digest)
+    path=runtime/"ArenaMaps.json"
+    manifest=read_json(path)
+    manifest["arenaComponents"]={**core,**hud}
+    manifest["legacyCoreInputs"]=legacy
+    write_json(path,manifest)
+
+
+def add_arena_components(source: Path, runtime: Path) -> None:
+    add_containers(source, runtime, "ArenaComponents.json", "arenaComponents",
+                   ("PBZArenaLimitsR1", "PBZArenaNoMedicineR1", "PBZArenaNoHitR2", "PBZArenaRegenR3",
+                    "PBZArenaStatusR3", "PBZArenaStatusSpecialR3", "PBZArenaDodgeR3", "PBZArenaCostR3",
+                    "PBZArenaStatusHudR4", "PBZArenaHudDataR4", "PBZArenaPalaceRegenR7"))
+
+
+def use_native_status_hud(runtime: Path) -> None:
+    path = runtime / "LoaderBridges/Hashes.json"
+    manifest = read_json(path)
+    if manifest.get("schemaVersion") != 1 or set(manifest["files"]) != {"PBZModFeaturesR1", "PBZFrostEventR3"}:
+        raise ValueError("Unexpected base loader bridge manifest")
+    write_json(path, {"schemaVersion": 2, "files": {"PBZModFeaturesR1": manifest["files"]["PBZModFeaturesR1"]}})
 
 
 def stage_hashes(stage: Path, manifest: dict) -> dict[str, str]:
@@ -131,6 +176,9 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
         copy_reference_checkpoint(base_runtime / "CheckpointPayload", overlay, reference["files"])
         for name, digest in staged.items():
             copy_verified(local_file(scripts, name), overlay / name, digest)
+        if version.startswith("2.2."):
+            for source, (name, digest) in MINGZHU_AI_INPUTS.items():
+                copy_verified(ROOT / "local-inputs/MingzhuAI" / source, overlay / name, digest)
         copy_verified(native / BARRIER, overlay / BARRIER, compiled["dllSha256"])
         copy_verified(native / PRESSURE, overlay / PRESSURE, compiled["pressureSha256"])
         write_json(runtime / "CheckpointPayloadHashes.json", {
@@ -146,10 +194,20 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
 
         # These base files contain common assets and read-only diagnostics.
         for name, entry in distribution["files"].items():
+            if version.startswith("2.2.") and name.startswith(f"{RUNTIME_DIR}/LoaderBridges/PBZFrostEventR3/"):
+                continue
             if name.startswith(f"{RUNTIME_DIR}/LoaderBridges/") or name in {
                 "Collect-PbzBetaDiagnostics.ps1", "导出问题日志.cmd", f"{RUNTIME_DIR}/ArenaMaps.json",
             }:
                 copy_verified(local_file(base, name), package / name, entry["sha256"])
+        if "MingzhuMoYuan.lua" in staged and "ArenaPakIntegrity.lua" not in staged:
+            add_mingzhu_assets(ROOT / "local-inputs/MingzhuAssets", runtime)
+        if version.startswith("2.2."):
+            use_native_status_hud(runtime)
+            if "ArenaPakIntegrity.lua" in staged:
+                add_consolidated_core(runtime)
+            else:
+                add_arena_components(ROOT / "local-inputs/ArenaComponents", runtime)
         integrated = package / "IntegratedMenu"
         integrated.mkdir()
         for pattern in ("*.ps1", "*.cmd", "EpicNativeRequirements.json"):
@@ -164,6 +222,10 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
         shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", package / "THIRD_PARTY_NOTICES.md")
         shutil.copyfile(ROOT / "src/save_tool/vendor/LICENSE.MIT", package / "JSON-LICENSE.MIT")
         readme = README.format(version=version)
+        if version.startswith("2.2."):
+            shutil.copyfile(ROOT / "tools/dream_blueprint.html", package / "造梦编辑器.html")
+            shutil.copyfile(ROOT / f"docs/RELEASE_NOTES_{version}.md", package / "更新说明.md")
+            readme += "\n双击「造梦编辑器.html」可离线编排挑战，再把种子带入游戏。版本改动见「更新说明.md」。\n"
         (package / "README.md").write_text(readme, encoding="utf-8")
         (package / "安装说明.txt").write_text(readme, encoding="utf-8-sig")
         write_json(package / "BuildProvenance.json", {

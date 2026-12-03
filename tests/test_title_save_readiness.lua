@@ -3,6 +3,8 @@
 local ready, continueSlot, titleClicked = false, "", false
 local mounted, vetoAttempts, providerChecks = 0, 0, 0
 local notice, selectMode, providerPath
+-- The native class loader is mocked in this save-readiness fixture.
+package.loaded.ArenaComponents = {errorPrefix = "演武组件检查失败", requireReady = function() end}
 local function valid() return true end
 local menu = { GetOwningPlayer = function() return {} end }
 local controller = { IsValid = valid }

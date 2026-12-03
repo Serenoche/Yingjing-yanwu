@@ -461,7 +461,7 @@ class InstallerP0Tests(unittest.TestCase):
         self.game.write_bytes(b"Different game executable")
         before = walk_files(self.install)
         unsupported = self.operation("Install", code="UNSUPPORTED_BUILD")
-        self.assertIn("验证游戏文件", unsupported["message"])
+        self.assertIn("导出诊断", unsupported["message"])
         self.assertEqual(walk_files(self.install), before)
 
     def test_game_library_path_too_long_identifies_game_instead_of_zip(self):
@@ -636,18 +636,91 @@ class InstallerP0Tests(unittest.TestCase):
             path = project / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(relative.encode())
+        if manifest.get("legacyCoreInputs"):
+            self.seed_consolidated_legacy(manifest)
         before = walk_files(self.install)
         shared_script = self.scripts / "SharedRuntime.ps1"
         anchor = "Set-PbzLoaderBridgeTransaction $loaderBridges $run"
         self.rewrite(shared_script, anchor, anchor + "\n        [Environment]::Exit(86)")
         self.operation("Install", interrupted=True)
         self.assertTrue((project / "Content/Paks/~mods/zzz_PBZEndingR38_Audio_P.pak").exists())
-        self.assertTrue((project / "PBZModLoader/mods/PBZFrostEventR3/main.js").exists())
+        bridge_ids = read_json(runtime / "LoaderBridges/Hashes.json")["files"]
+        for bridge_id in bridge_ids:
+            self.assertTrue((project / f"PBZModLoader/mods/{bridge_id}/main.js").exists())
+        if "arenaComponents" in manifest:
+            self.assertNotIn("PBZFrostEventR3", bridge_ids)
+            for name in manifest["arenaComponents"]:
+                subfolder = "PBZArenaStatusHud" if name.startswith(("PBZArenaStatusHud", "PBZArenaHudData")) else ("PBZArenaPalace" if name.startswith("PBZArenaPalace") else "PBZArenaLimitsR1")
+                if name.startswith("PBZArenaCore."):
+                    subfolder = "PBZArenaCore"
+                self.assertTrue((project / "Content/Paks/~mods" / subfolder / name).is_file())
         self.operation("Recover")
         active = {name: digest for name, digest in walk_files(self.install).items()
                   if not name.startswith("ProjectPBZ/Saved/PBZTestArena/")}
         self.assertEqual(active, before)
         self.assertFalse((project / "PBZModLoader/mods/PBZFrostEventR3").exists())
+
+    def seed_consolidated_legacy(self, manifest):
+        legacy=manifest["legacyCoreInputs"]
+        source=Path(__file__).resolve().parents[1]/"local-inputs"
+        mods=self.install/"ProjectPBZ/Content/Paks/~mods"
+        paths={}
+        for name, expected in legacy.items():
+            family="MingzhuAssets" if name.startswith("PBZMingzhu") else "ArenaComponents"
+            folder="PBZMingzhu31" if family=="MingzhuAssets" else ("PBZArenaPalace" if name.startswith("PBZArenaPalace") else "PBZArenaLimitsR1")
+            target=mods/folder/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(source/family/name,target)
+            self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(),expected)
+            paths[name]=target
+        return paths
+
+    def test_consolidated_core_upgrade_repair_and_uninstall(self):
+        manifest=read_json(self.payload.parent/"ArenaMaps.json")
+        if "legacyCoreInputs" not in manifest:
+            self.skipTest("requires consolidated core")
+        paths=self.seed_consolidated_legacy(manifest)
+        self.shared_loader()
+        self.operation("Install")
+        self.assertEqual(read_json(self.state)["parkedCoreInputs"],manifest["legacyCoreInputs"])
+        for old in paths.values():
+            self.assertFalse(old.exists())
+            self.assertTrue(Path(str(old)+".yanwu-r8-backup").is_file())
+        core=self.install/"ProjectPBZ/Content/Paks/~mods/PBZArenaCore"
+        toc=core/"PBZArenaCore.utoc"
+        toc.write_bytes(b"damage")
+        (core/"PBZArenaCore.pak").unlink()
+        self.operation("Install")
+        self.assertEqual(walk_files(core),{n:v for n,v in manifest["arenaComponents"].items() if n.startswith("PBZArenaCore.")})
+        self.operation("Uninstall")
+        self.assertFalse(walk_files(core))
+        for name, target in paths.items():
+            self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(),manifest["legacyCoreInputs"][name])
+            self.assertFalse(Path(str(target)+".yanwu-r8-backup").exists())
+
+    def test_220_borrows_existing_r3_rule_assets_through_uninstall(self):
+        runtime = self.payload.parent
+        assets = read_json(runtime / "ArenaMaps.json").get("arenaComponents")
+        if assets is None or "PBZArenaCore.pak" in assets:
+            self.skipTest("Requires the split 2.2 arena component payload")
+        mods = self.install / "ProjectPBZ/Content/Paks/~mods"
+        rules = mods / "PBZArenaLimitsR1"
+        rules.mkdir(parents=True)
+        hud = mods / "PBZArenaStatusHud"
+        hud_names = {name for name in assets if name.startswith(("PBZArenaStatusHud", "PBZArenaHudData"))}
+        palace_names = {name for name in assets if name.startswith("PBZArenaPalace")}
+        rule_names = set(assets) - hud_names - palace_names
+        self.assertEqual((len(rule_names), len(hud_names)), (24, 6))
+        for name in rule_names:
+            shutil.copyfile(runtime / "ArenaMaps" / name, rules / name)
+        self.shared_loader()
+        self.operation("Install")
+        owned = set(read_json(self.state)["mapHashes"])
+        self.assertEqual(owned.intersection(assets), hud_names | palace_names)
+        self.assertEqual(walk_files(hud), {name: assets[name] for name in hud_names})
+        self.operation("Uninstall")
+        self.assertEqual(walk_files(rules), {name: assets[name] for name in rule_names})
+        self.assertFalse(walk_files(hud))
 
     def test_interrupted_legacy_uninstall_has_recovery(self):
         other = self.shared_loader()
@@ -763,26 +836,27 @@ class InstallerP0Tests(unittest.TestCase):
     def test_forced_exit_after_compatibility_save_swap_restores_original_bytes(self):
         original = self.save.read_bytes()
         other = self.other_save.read_bytes()
-        self.rewrite(self.engine, "    Assert-PortableTools", "    Assert-PortableTools\n    $checkpointFlow = 'compatibility'")
-        definition = "function Invoke-SaveTool([string] $SavePath, [string] $Output, [string] $PriorManifest) {"
-        self.rewrite(self.engine, definition, definition.replace("Invoke-SaveTool", "Invoke-OriginalSaveTool"))
-        anchor = "function Replace-Save("
-        self.rewrite(self.engine, anchor, r"""
-function Invoke-SaveTool([string] $SavePath, [string] $Output, [string] $PriorManifest) {
-    Write-NewText $Output 'Synthetic compatibility save candidate'
-    return @{report=@{sourceSha256=(Get-Hash $SavePath);outputSha256=(Get-Hash $Output)};json='{}'}
-}
-
-""" + anchor)
-        swap = "[IO.File]::Replace($pending,$Destination,$Rollback)"
-        self.rewrite(self.engine, swap, swap + "\n        [Environment]::Exit(86)")
+        # Current installers retain the original save. Reproduce the old installer's
+        # journal and atomic replace in the fixture before testing production recovery.
+        anchor = "Write-NewText (Join-Path $run 'SaveChange.json') $prepared.json"
+        self.rewrite(self.engine, anchor, anchor + r"""
+    $workspace = Get-PbzTransactionWork
+    Ensure-Directory $workspace
+    $candidate = Join-Path $workspace 'Candidate.sav'
+    Write-NewText $candidate 'Synthetic compatibility save candidate'
+    Add-PbzFileChange $save $beforeHash (Get-Hash $candidate)
+    [IO.File]::Replace($candidate,$save,(Join-Path $run 'Replaced.sav'))
+    [Environment]::Exit(86)
+""")
         self.operation("Install", interrupted=True)
         self.assertEqual(self.save.read_bytes(), b"Synthetic compatibility save candidate")
         self.operation("Recover")
         self.assertEqual(self.save.read_bytes(), original)
         self.assertEqual(self.other_save.read_bytes(), other)
         self.assertFalse(self.mod.exists())
-        self.assertEqual(list((self.state_root.parent / "T").iterdir()), [])
+        run, = (self.state_root / "Backups").iterdir()
+        self.assertFalse((run / "Work").exists())
+        self.assertFalse(self.pending.exists())
 
     def test_bundled_runtime_repair_keeps_loader_ownership(self):
         self.operation("Install")

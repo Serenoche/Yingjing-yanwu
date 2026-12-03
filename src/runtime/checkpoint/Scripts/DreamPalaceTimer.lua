@@ -39,8 +39,8 @@ function Timer.queueReward(queue, kind, now)
     return amount
 end
 
-function Timer.left(credited, spent)
-    return Timer.initial + credited - spent
+function Timer.left(credited, spent, initial)
+    return (initial or Timer.initial) + credited - spent
 end
 
 function Timer.format(milliseconds, decimals, showPlus)

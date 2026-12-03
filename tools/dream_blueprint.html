@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>造梦 · 影境演武</title>
+  <style>
+body{margin:0}
+#free-dream{color-scheme:light dark;--sheet:light-dark(#f4f0e5,#20251f);--field:light-dark(#fffdf5,#282f28);--ink:light-dark(#273128,#ecebdd);--muted:light-dark(#586052,#b8beb0);--stroke:light-dark(#c7c8b8,#495145);--pick:light-dark(#ece1c8,#3e4232);--mark:light-dark(#873c2a,#edac90);box-sizing:border-box;background:var(--sheet);color:var(--ink);padding:clamp(12px,3vw,26px);border-top:3px solid var(--mark);font:15px/1.45 "Microsoft YaHei","PingFang SC",sans-serif}
+#free-dream *{box-sizing:border-box}#free-dream [hidden]{display:none!important}#free-dream :is(h2,h3,h4,p){margin:0}#free-dream :is(h2,h3,h4){font-family:"SimSun","Noto Serif CJK SC",serif;font-weight:600;color:var(--ink)}#free-dream h2{font-size:clamp(26px,4vw,36px);letter-spacing:.09em}#free-dream h3{font-size:19px}#free-dream h4{font-size:16px}#free-dream small,#free-dream .fd-tip{color:var(--muted);font-size:12px}
+#free-dream header,#free-dream .fd-line,#free-dream .fd-footer,#free-dream .fd-subhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}#free-dream header{border-bottom:1px solid var(--stroke);padding-bottom:12px;margin-bottom:14px}#free-dream nav,#free-dream .fd-nav,#free-dream .fd-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+#free-dream button{font:inherit;font-size:13px;padding:6px 10px;border:1px solid var(--stroke);border-radius:2px;background:var(--field);color:var(--ink);overflow-wrap:anywhere}#free-dream button[aria-pressed=true]{background:var(--pick);box-shadow:inset 0 -2px var(--mark)}#free-dream .fd-primary,#free-dream nav button[aria-pressed=true]{background:var(--ink);color:var(--sheet);border-color:var(--ink);box-shadow:none}#free-dream button:disabled,#free-dream input:disabled{opacity:.52}
+#free-dream label{font-size:13px;color:var(--muted);display:block;min-width:0}#free-dream :is(input:not([type=checkbox]),select,textarea){display:block;margin-top:4px;width:100%;min-width:0;color:var(--ink);background:var(--field);border:1px solid var(--stroke);border-radius:2px;padding:7px 8px;font:inherit;font-size:15px}#free-dream textarea{font:13px/1.5 Consolas,monospace;overflow-wrap:anywhere;resize:vertical}
+#free-dream .fd-layout{display:grid;grid-template-columns:minmax(185px,.72fr) minmax(0,1.6fr);gap:12px;align-items:start}#free-dream .fd-setup,#free-dream .fd-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px;align-items:end}#free-dream .fd-setup{margin-bottom:14px}#free-dream aside,#free-dream .fd-panel,#free-dream .fd-card{background:var(--field);padding:clamp(10px,2vw,15px);border:1px solid var(--stroke);min-width:0}
+#free-dream .fd-stack{display:grid;gap:5px;margin:9px 0}#free-dream .fd-floor{text-align:left;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:9px}#free-dream .fd-floor b{font:19px Georgia,serif;color:var(--mark)}#free-dream .fd-floor span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#free-dream .fd-floor[aria-pressed=true]{box-shadow:inset 3px 0 var(--mark)}
+#free-dream .fd-jump{display:flex;gap:6px;align-items:end;margin:10px 0 0}#free-dream .fd-jump label{max-width:130px}#free-dream .fd-panel>.fd-grid{margin-top:9px}#free-dream .fd-check{display:flex;align-items:center;gap:4px;color:var(--ink);min-height:34px}
+#free-dream .fd-subhead{margin:13px 0 6px;padding-top:9px;border-top:1px solid var(--stroke)}#free-dream .fd-form{border-left:2px solid var(--stroke);padding-left:10px;margin-top:10px;display:grid;gap:8px}#free-dream .fd-footer{margin-top:12px}#free-dream .fd-footer p,#free-dream #fd-error{font-size:13px;color:var(--mark)}#free-dream :is(.fd-card,#fd-sim,#fd-read-floor,#fd-decode,#fd-start){margin-top:12px}#free-dream .fd-card>.fd-nav{margin-top:7px}#free-dream #fd-sim{border-top:1px solid var(--stroke);padding-top:10px}#free-dream #fd-sim p{margin:4px 0 8px}#free-dream #fd-read-waves p{margin:2px 0;font-size:14px;overflow-wrap:anywhere}#free-dream #fd-read-waves strong{display:block;margin-top:7px}#free-dream p{overflow-wrap:anywhere}
+@media(max-width:660px){#free-dream .fd-layout{grid-template-columns:minmax(0,1fr)}#free-dream .fd-stack{grid-template-columns:repeat(auto-fit,minmax(122px,1fr))}}
+@media(max-width:370px){#free-dream .fd-form .fd-grid{grid-template-columns:minmax(0,1fr)}#free-dream header{align-items:start}}
+@media(pointer:coarse){#free-dream button,#free-dream select{min-height:44px}}
+  </style>
+</head>
+<body>
+<div id="free-dream" lang="zh-CN" aria-label="造梦编辑器">
+  <header><div><small>影境演武　／　浊梦</small><h2>造梦</h2></div><nav aria-label="蓝图操作"><button id="fd-tab-write" aria-pressed="true" type="button">编排挑战</button><button id="fd-tab-read" aria-pressed="false" type="button">读取种子</button></nav></header>
+  <section id="fd-write" aria-label="蓝图编辑器">
+    <div class="fd-setup"><label>蓝图名称<input id="fd-name" type="text"></label><label>挑战总层数<input id="fd-total" type="number" min="1" step="1"></label></div>
+    <div class="fd-layout">
+      <aside><div class="fd-line"><h3>楼层顺序</h3><small id="fd-index-label"></small></div><div id="fd-floors" class="fd-stack"></div>
+        <div class="fd-nav"><button type="button" id="fd-prev">上页</button><button type="button" id="fd-next">下页</button></div>
+        <div class="fd-jump"><label>跳至楼层<input type="number" min="1" value="1" step="1" id="fd-jump"></label><button type="button" id="fd-go">前往</button></div>
+      </aside>
+      <section class="fd-panel" aria-label="本层设置">
+        <div class="fd-line"><h3 id="fd-title"></h3><div class="fd-nav"><button type="button" id="fd-up">上移</button><button type="button" id="fd-down">下移</button></div></div>
+        <div class="fd-grid"><label>本层限时（秒，0 为不限时）<input type="number" id="fd-limit" min="0" step="any"></label><label class="fd-check"><input type="checkbox" id="fd-rest">清层后补给</label></div>
+        <div class="fd-subhead"><h4>波次</h4><div class="fd-nav"><button type="button" id="fd-add-wave">＋ 加一波</button><button type="button" id="fd-del-wave">移除本波</button></div></div>
+        <div id="fd-waves" class="fd-chips" aria-label="选择波次"></div>
+        <div class="fd-subhead"><h4 id="fd-unit-label">同波敌人</h4><div class="fd-nav"><button type="button" id="fd-add-unit">＋ 添加敌人</button><button type="button" id="fd-del-unit">移除该组</button></div></div>
+        <div id="fd-units" class="fd-chips" aria-label="选择敌人组"></div>
+        <div class="fd-form">
+          <div class="fd-grid"><label>敌人<select id="fd-enemy"></select></label><label>本组数量<input id="fd-qty" type="number" min="1" step="1"></label></div>
+          <div class="fd-grid" id="fd-pressure-settings" hidden><label>AI 压力模式<select id="fd-pressure"><option value="native">原生</option><option value="fixed">固定</option><option value="minimum">最低</option></select></label><label>压力值（−100 至 100）<input id="fd-pressure-value" type="number" min="-100" max="100" step="1"></label></div>
+          <div class="fd-grid"><label>解除压制回气（% 最大杀气／秒）<input id="fd-rate" type="number" min="0" step="any"></label><label>回气延迟（秒）<input id="fd-delay" type="number" min="0" step="any"></label></div>
+          <p class="fd-tip" id="fd-recovery-summary"></p>
+        </div>
+      </section>
+    </div>
+    <div class="fd-footer"><p id="fd-message" role="status"></p><button type="button" id="fd-share" class="fd-primary">生成分享种子</button></div>
+    <div class="fd-card" id="fd-export" hidden><label>分享种子<textarea id="fd-output" rows="2" readonly></textarea></label><div class="fd-nav"><button type="button" id="fd-copy">复制种子</button><button type="button" id="fd-as-reader">以挑战者身份预览 →</button></div></div>
+  </section>
+  <section id="fd-read" aria-label="读取分享种子" hidden>
+    <label>粘贴分享种子<textarea id="fd-input" rows="2"></textarea></label>
+    <button type="button" id="fd-decode" class="fd-primary">读取蓝图</button><p id="fd-error" role="alert"></p>
+    <div id="fd-preview" class="fd-card" hidden>
+      <div class="fd-line"><h3 id="fd-read-title"></h3><small id="fd-read-count"></small></div>
+      <div class="fd-jump"><label>预览楼层<input type="number" id="fd-read-index" min="1" step="1" value="1"></label><button type="button" id="fd-read-go">查看</button></div>
+      <h4 id="fd-read-floor"></h4><div id="fd-read-waves"></div><button type="button" id="fd-start" class="fd-primary">从第 1 层模拟挑战</button>
+      <div id="fd-sim" hidden><h4 id="fd-sim-title"></h4><p id="fd-sim-detail" role="status"></p><div class="fd-nav"><button id="fd-time" type="button">推进 10 秒</button><button id="fd-clear" type="button">清除本波</button></div></div>
+    </div>
+  </section>
+</div>
+<script>
+(() => {
+  const catalogRows = [
+    [1,"M001","单刀匪",0],
+    [2,"M002","长棍匪",0],
+    [3,"M003","长枪匪",0],
+    [4,"M004","盾刀匪",0],
+    [5,"M005","双斧匪",0],
+    [6,"M006","大盾匪",0],
+    [7,"M007","持盾棍匪",0],
+    [8,"M008","腐化斧匪",0],
+    [9,"M009","投石匪",0],
+    [10,"M010","投火匪",0],
+    [11,"M011","单刀兵",0],
+    [12,"M012","弓手",0],
+    [13,"M013","火弓手",0],
+    [14,"M014","重弩手",0],
+    [15,"M015","定点重弩手",0],
+    [16,"M016","刀客",0],
+    [17,"M017","火刀客",0],
+    [18,"M018","破盾刀客",0],
+    [19,"M019","大刀女匪",0],
+    [20,"M020","飞镖女匪",0],
+    [21,"M021","腐坏女匪",0],
+    [22,"M022","锄女匪",0],
+    [23,"M023","投火女匪",0],
+    [24,"M024","戎装女匪",0],
+    [25,"M025","双锄女匪",0],
+    [26,"M026","病犬",0],
+    [27,"M027","火犬",0],
+    [28,"M028","金犬",0],
+    [29,"M029","病鸦",0],
+    [30,"M030","鹰型病鸦",0],
+    [31,"M031","峨眉刺",0],
+    [32,"M032","峨眉双刺",0],
+    [33,"M033","峨眉弩手",0],
+    [34,"M034","斗笠剑客",0],
+    [35,"M035","白衣剑客",0],
+    [36,"M036","蓝衣剑客",0],
+    [37,"M037","红衣剑客",0],
+    [38,"M038","白衣剑兵",0],
+    [39,"M039","红队剑兵",0],
+    [41,"M041","白衣枪兵",0],
+    [42,"M042","黑衣火枪鬼差",0],
+    [43,"M043","黑衣双刀鬼差",0],
+    [44,"M044","红衣双刀鬼差",0],
+    [45,"M045","白衣鬼差",0],
+    [46,"M046","鱼叉刺客",0],
+    [47,"M047","刀型刺客",0],
+    [48,"M048","雪镰刺客",0],
+    [49,"M049","渔网弟子",0],
+    [50,"M050","钓竿弟子",0],
+    [51,"M051","持刀弟子",0],
+    [52,"M052","飞贼",0],
+    [54,"M054","纵火贼",0],
+    [55,"M055","游民人偶",0],
+    [56,"M056","女人偶",0],
+    [57,"M057","男人偶",0],
+    [58,"M058","老人偶",0],
+    [59,"M059","毒老人偶",0],
+    [61,"M061","持剑女人偶",0],
+    [62,"M062","徒手女人偶",0],
+    [63,"M063","歌女人偶",0],
+    [64,"M064","冰歌女人偶",0],
+    [65,"M065","琴女人偶",0],
+    [66,"M066","冰琴女人偶",0],
+    [67,"M067","偶首",0],
+    [68,"M068","炮偶",0],
+    [69,"M069","枪盾人偶",0],
+    [70,"M070","鬼枪盾人偶",0],
+    [71,"M071","徒手男人偶",0],
+    [72,"M072","寒冰乐师偶",0],
+    [75,"M075","持剑大头娃娃",0],
+    [76,"M076","铃鼓大头娃娃",0],
+    [77,"M077","风车大头娃娃",0],
+    [78,"M078","狮头大头娃娃",0],
+    [79,"M079","冰大头娃娃",0],
+    [80,"M080","呜呜呜大头娃娃",0],
+    [81,"M081","铜人·拳",0],
+    [82,"M082","铜人·九环刀",0],
+    [83,"M083","铜人·棍",0],
+    [84,"M084","铁人·拳",0],
+    [85,"M085","铁人·九环刀",0],
+    [86,"M086","铁人·棍",0],
+    [87,"M087","火爆弹兵",0],
+    [88,"M088","冰爆弹兵",0],
+    [89,"M089","毒爆弹兵",0],
+    [90,"M090","医师杂兵",0],
+    [1001,"E001","铁面杀手·杂兵配置",1],
+    [1003,"E003","训犬人",1],
+    [1004,"E004","冰剑剑客",1],
+    [1005,"E005","双剑剑客",1],
+    [1006,"E006","蓝衣精英枪兵",1],
+    [1007,"E007","紫衣枪兵",1],
+    [1008,"E008","紫衣枪兵·队长版",1],
+    [1009,"E009","金甲白衣鬼差",1],
+    [1015,"E015","巨型人偶",1],
+    [1016,"E016","金偶",1],
+    [1017,"E017","铁翅伞人偶",1],
+    [1018,"E018","特型冰琴女人偶",1],
+    [1019,"E019","金玉骨人偶",1],
+    [1020,"E020","冰男人偶",1],
+    [1027,"E027","玉璧同名人偶",1],
+    [1028,"E028","玉玦人偶",1],
+    [1029,"E029","玉瓶人偶",1],
+    [1031,"E031","金人·拳",1],
+    [1032,"E032","金人·九环刀",1],
+    [1033,"E033","金人·棍",1],
+    [1034,"E034","人屠子",1],
+    [1035,"E035","冰人屠子",1],
+    [1038,"E038","青衣影魅",1],
+    [1039,"E039","虎卫",1],
+    [2000,"BP_Monster_MobMan_Elite_Sword","痴狂暴徒：残钢",2],
+    [2001,"BP_Monster_PengMeng_Axe","斧老大：彭猛",2],
+    [2002,"BP_Monster_HookMan","“组织”猎杀者：追命",2],
+    [2003,"BP_Monster_YuCong_FirstTime","三张脸的诡异魔偶",2],
+    [2004,"BP_Monster_HookMan_P2","追命：六绝凶镰",2],
+    [2005,"BP_Monster_AHua_GuiTouDao","新娘阿花",2],
+    [2006,"BP_Monster_Scavenger","活人偶清道夫",2],
+    [2007,"BP_Monster_QiShu_Bing","灭法之法：寒岁",2],
+    [2008,"BP_Monster_MoTian_LongZhu_01","金面具黑衣人",2],
+    [2009,"BP_Monster_MoTian","暗魔天堡之主：魔渊",2],
+    [2010,"BP_Monster_HuaQianXIao","剑痴：花千笑",2],
+    [2011,"BP_Monster_LuanShi","拳痴：铁狂",2],
+    [2012,"BP_Monster_JingYe","亡命徒：荆野",2],
+    [2013,"BP_Monster_ChiLian","双蛇夫人：白赤练",2],
+    [2014,"BP_Monster_ChiLian_P2","白赤练：献祭之蛇",2],
+    [2015,"BP_Monster_YuCong","卅四号·混沌魔偶：“玉琮”（原战斗本体）",2],
+    [2016,"BP_Monster_YuCong_P1","卅四号.混沌魔偶：“玉琮”",2],
+    [2017,"BP_Monster_YuCong_WuLi","“玉琮”：钢刃",2],
+    [2018,"BP_Monster_YuCong_Bing","“玉琮”：寒冰",2],
+    [2019,"BP_Monster_YuCong_HunDun","“玉琮”：混沌",2],
+    [2020,"BP_Monster_Zhuobi","守门人拙壁",2],
+    [2021,"BP_Monster_CanQu_BiHai","苦叶寺：碧海大师残躯",2],
+    [2022,"BP_Monster_BiYuan","天玄派：毕远掌门残躯",2],
+    [2023,"BP_Monster_FemaleVessel_YuZan","三号.乐师偶：“玉瓒”",2],
+    [2024,"BP_Monster_QiShu_Huo","灭法之法：炎茹",2],
+    [2025,"BP_Monster_Danghui","操偶师：荡秽",2],
+    [2026,"BP_Monster_MuXiaoKui","组织少主：沐小葵",2],
+    [2027,"BP_Monster_MuXiaoKui_P2","沐小葵：铁玉女王",2],
+    [2028,"BP_Monster_Yuu","少主护卫：玉妖",2],
+    [2029,"BP_Monster_TieGui","少主护卫：铁鬼",2],
+    [2030,"BP_Monster_XiaoXue","吞噬尸体的小雪",2],
+    [2031,"BP_Monster_WanJun_JinGua","巨锤客：万钧",2],
+    [2032,"BP_Monster_EMei_Sword_Top","红衣女剑客",2],
+    [2033,"BP_Monster_HuaShan_Blue","七星剑阵：大师兄",2],
+    [2034,"BP_Monster_HuaShan_JianOu","大师兄的绝望剑意",2],
+    [2035,"BP_Monster_WuLengShuang","软剑乌冷霜",2],
+    [2036,"BP_Monster_YuBi","廿一号.剑偶：“玉璧”",2],
+    [2037,"BP_Monster_GuiChai_Red","鬼差队长：火流星",2],
+    [2038,"BP_Monster_GuiChai_Red_P2","火流星：磷火意识",2],
+    [2039,"BP_Monster_GuiChai_Yellow_MoDao","鬼差高手：斩骑",2],
+    [2040,"BP_Monster_GuiChai_Yellow_ShuangGou","鬼差高手：勾魂",2],
+    [2041,"BP_Monster_HuoDaoDuiZhang","火刀：祝原",2],
+    [2042,"BP_Monster_GuiChai_Cyan_ShuangYue","鬼差高手：断肠",2],
+    [2043,"BP_Monster_QiShu_Du","灭法之法：蛊鹤",2],
+    [2044,"BP_Monster_HuaShan_RedTroop_BigBro","悲痛欲绝的阿瑾",2],
+    [2045,"BP_Monster_DuYanBoss","独眼弓客",2],
+    [2046,"BP_Monster_YouLong_Harpoon","发狂的水行帮主：游龙",2],
+    [2047,"BP_Monster_YanQianSui","琴女烟千岁",2],
+    [2048,"BP_Monster_WuXuan","堕落将军武轩",2],
+    [2049,"BP_Monster_GuWanYue","女妖骨婉约",2],
+    [2050,"BP_Monster_Maddoctor_Elite","神医：谢秋冬",2],
+    [2051,"BP_Monster_YouLong_SecondBrother","水行帮主：游龙",2],
+    [2052,"BP_Monster_QiShu_Lei","灭法之法：雷婷",2],
+    [2053,"BP_Monster_ChangHong_Spear","组织高手：长鸿",2],
+    [2054,"BP_Monster_ChangHong_P2","长鸿：雷电枪骑",2],
+    [2055,"BP_Monster_LionDancer","舞狮尊主",2],
+    [2056,"BP_Monster_LionDancer_P2","舞狮尊主：烈焰",2],
+    [2057,"BP_Monster_MobMan_Elite","癫狂暴徒铁杀",2],
+    [2058,"BP_Monster_GreatBladeMan","横刀：毕峰",2],
+    [2059,"BP_Monster_YanYan_Club","疯婆子奎艳艳",2],
+    [2060,"BP_Monster_JadeMaskMan","玉面郎君",2],
+    [2061,"BP_Monster_MBoss","昆仑叛教者：荒行子",2],
+    [2062,"BP_Monster_MBossVariants","荒行子：撕裂锯轮",2],
+    [2063,"BP_Monster_YingMei_RedShadowBoneBlade","赤影骨刃：囚锋",2],
+    [2064,"BP_Monster_FemaleVessel_YuDing","十二号.偃月刀偶“玉鼎”",2],
+    [2065,"BP_Monster_LeiDang","组织高手：雷当",2],
+    [2066,"BP_Monster_LeiDang_P2","雷当：独臂虎",2],
+    [2067,"BP_Monster_PowerMan","力者和锯者",2],
+    [2068,"BP_Monster_PowerMan_P2","力者：石破天惊之态",2],
+    [2069,"BP_Monster_LengTu","梦差：冷荼",2],
+    [2070,"BP_Monster_MengHua","救苦救难梦华圣母娘娘",2],
+    [2071,"BP_Monster_ZuoShang_Ending","组织冥主：左殇（银发）",2],
+    [2072,"BP_Monster_ZuoShang_P2","龙体左殇",2],
+    [2073,"BP_Monster_FengXueDaoKe","风雪刀客",2],
+    [2074,"BP_Monster_EMei_Sword_JianZhen","红衣女剑客（剑阵）",2]
+  ];
+  const kinds = ['杂兵','精英','首领'];
+  const catalog = catalogRows.map(([wire,id,name,group]) => ({id,name,kind:kinds[group],wire}));
+  const entries = new Map(catalog.map(x => [x.id,x]));
+  const byWire = new Map(catalog.map(x => [x.wire,x]));
+  const newSlot = () => ({id:'M001',qty:1,pressure:null,recovery:null});
+  const defaultFloor = () => ({limit:0,rest:false,waves:[[newSlot()]]});
+  const standard = JSON.stringify(defaultFloor());
+  function floorAt(plan,n) {
+    const floor = Object.hasOwn(plan.floors,String(n)) ? plan.floors[n] : defaultFloor();
+    return JSON.parse(JSON.stringify(floor));
+  }
+  function demo() {
+    const slot = (id,qty,pressure=null,recovery=null) => ({id,qty,pressure,recovery});
+    return {name:'虎关三试',total:3,floors:{
+      1:{limit:90,rest:false,waves:[
+        [slot('E039',1,null,{delay:1.5,rate:12}),slot('M012',2)],
+        [slot('BP_Monster_LeiDang',1,{mode:'minimum',value:40},{delay:2,rate:8}),slot('M001',3)]
+      ]},
+      2:{limit:0,rest:true,waves:[[slot('M003',4),slot('M014',2)]]},
+      3:{limit:120,rest:false,waves:[[slot('BP_Monster_LeiDang',1)],[slot('BP_Monster_LeiDang_P2',1,{mode:'fixed',value:60},{delay:1,rate:16})]]}
+    }};
+  }
+  function assert(condition,reason) {
+    if (!condition) throw new Error(reason);
+  }
+  function positiveInt(n) { return Number.isSafeInteger(n) && n>0; }
+  function seconds(n) { return typeof n==='number' && Number.isFinite(n) && n>=0; }
+  function normalize(plan) {
+    assert(plan && typeof plan.name==='string','请填写蓝图名称。');
+    const name=plan.name.replace(/^[\t-\r ]+|[\t-\r ]+$/g,'');
+    assert(name && [...name].length<=96 && !/[\u0000-\u001f\u007f]/.test(name),'蓝图名称须为 1 至 96 字。');
+    assert(positiveInt(plan.total),'挑战总层数须为正整数。');
+    assert(plan.floors && typeof plan.floors==='object' && !Array.isArray(plan.floors),'楼层数据无效。');
+    const floors={};
+    for (const [key,raw] of Object.entries(plan.floors).sort(([a],[b])=>Number(a)-Number(b))) {
+      const n=Number(key), label='第 '+key+' 层';
+      assert(positiveInt(n) && n<=plan.total && String(n)===key,'楼层编号超出设定的总层数。');
+      assert(raw && seconds(raw.limit) && typeof raw.rest==='boolean',label+'的限时或补给配置无效。');
+      assert(Array.isArray(raw.waves) && raw.waves.length,label+'至少要有一波敌人。');
+      const waves=raw.waves.map((wave,i)=>{
+        const here=label+'第 '+(i+1)+' 波';
+        assert(Array.isArray(wave) && wave.length,here+'至少要有一名敌人。');
+        return wave.map((s,j)=>{
+          const where=here+'第 '+(j+1)+' 组';
+          assert(s && entries.has(s.id),where+'的敌人缺少目录项。');
+          assert(positiveInt(s.qty),where+'的数量须为正整数。');
+          let pressure=null, recovery=null;
+          if(s.pressure!=null) {
+            const {mode,value}=s.pressure;
+            assert((mode==='fixed'||mode==='minimum') && Number.isInteger(value) && value>=-100 && value<=100,where+'的压力须为 −100 至 100 的整数。');
+            pressure={mode,value};
+          }
+          if(s.recovery!=null) {
+            const {delay,rate}=s.recovery;
+            assert(seconds(delay) && seconds(rate),where+'的回气延迟和速率须为非负数。');
+            if(rate>0) recovery={delay,rate};
+          }
+          return {id:s.id,qty:s.qty,pressure,recovery};
+        });
+      });
+      const floor={limit:raw.limit,rest:raw.rest,waves};
+      if(JSON.stringify(floor)!==standard) floors[key]=floor;
+    }
+    return {name,total:plan.total,floors};
+  }
+  function crc32(bytes) {
+    let crc=0xffffffff;
+    for(const b of bytes) {
+      crc^=b;
+      for(let bit=0;bit<8;bit++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    }
+    return ((crc^0xffffffff)>>>0).toString(16).padStart(8,'0');
+  }
+  const prefix='ZM-P2-', transferLimit=1024*1024;
+  function encode(input) {
+    const plan=normalize(input), bytes=[1,1];
+    function integer(n) {
+      while(n>=128) {bytes.push((n%128)+128);n=Math.floor(n/128);}
+      bytes.push(n);
+    }
+    function real(n) {
+      if(Number.isSafeInteger(n)) {bytes.push(0);integer(n);}
+      else {const buffer=new DataView(new ArrayBuffer(8));buffer.setFloat64(0,n);bytes.push(1,...new Uint8Array(buffer.buffer));}
+    }
+    const name=new TextEncoder().encode(plan.name);
+    integer(name.length);bytes.push(...name);integer(plan.total);
+    const changes=Object.entries(plan.floors).sort(([a],[b])=>Number(a)-Number(b));
+    integer(changes.length);
+    for(const [key,floor] of changes) {
+      integer(Number(key));real(floor.limit);bytes.push(Number(floor.rest));integer(floor.waves.length);
+      for(const wave of floor.waves) {
+        integer(wave.length);
+        for(const slot of wave) {
+          integer(entries.get(slot.id).wire);integer(slot.qty);
+          const pressure=slot.pressure, recovery=slot.recovery;
+          bytes.push((pressure===null?0:pressure.mode==='fixed'?1:2)+(recovery?4:0));
+          if(pressure) bytes.push(pressure.value+100);
+          if(recovery) {real(recovery.delay);real(recovery.rate);}
+        }
+      }
+    }
+    assert(bytes.length<=transferLimit,'蓝图超出单次分享容量。');
+    let raw='';
+    for(let i=0;i<bytes.length;i+=8192) raw+=String.fromCharCode(...bytes.slice(i,i+8192));
+    const body=btoa(raw).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    return prefix+body+'.'+crc32(bytes);
+  }
+  function decode(text) {
+    assert(typeof text==='string','请粘贴分享种子。');
+    const code=text.trim();
+    assert(code.startsWith(prefix),'请输入完整的 ZM-P2 蓝图种子。');
+    assert(code.length<=Math.ceil(transferLimit*4/3)+16,'种子超出单次分享容量。');
+    const match=/^ZM-P2-([A-Za-z0-9_-]+)\.([0-9a-f]{8})$/.exec(code);
+    assert(match,'种子格式不完整，请重新复制。');
+    let raw;
+    try {raw=atob(match[1].replace(/-/g,'+').replace(/_/g,'/'));} catch {throw Error('种子格式不完整，请重新复制。');}
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+    assert(crc32(bytes)===match[2],'种子校验失败，请重新复制。');
+    let offset=0;
+    function byte(){assert(offset<bytes.length,'种子数据不完整。');return bytes[offset++];}
+    function integer() {
+      let n=0, scale=1;
+      for(let i=0;i<8;i++) {
+        const b=byte();n+=(b%128)*scale;
+        assert(Number.isSafeInteger(n),'种子中的整数超出精度范围。');
+        if(b<128) return n;
+        scale*=128;
+      }
+      throw Error('整数编码无效。');
+    }
+    function real() {
+      const tag=byte();
+      if(tag===0) return integer();
+      assert(tag===1 && offset+8<=bytes.length,'数值编码无效。');
+      const n=new DataView(bytes.buffer).getFloat64(offset);offset+=8;return n;
+    }
+    assert(byte()===1 && byte()===1,'需要与种子匹配的规则和敌人目录版本。');
+    const size=integer();
+    assert(size>0 && size<=384 && size<=bytes.length-offset,'名称数据无效。');
+    let name;
+    try {name=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(offset,offset+size));}
+    catch {throw Error('名称编码无效。');}
+    offset+=size;
+    const total=integer(), count=integer(), floors={};
+    assert(count<=total && count<=bytes.length-offset,'楼层索引无效。');
+    for(let i=0;i<count;i++) {
+      const n=integer(),limit=real(),rest=byte(),numWaves=integer();
+      assert(n>=1 && n<=total && !Object.hasOwn(floors,n) && rest<=1 && numWaves>0 && numWaves<=bytes.length-offset,'楼层规则无效。');
+      const waves=[];
+      for(let w=0;w<numWaves;w++) {
+        const groups=integer(), wave=[];
+        assert(groups>0 && groups<=bytes.length-offset,'波次内容不完整。');
+        for(let g=0;g<groups;g++) {
+          const entry=byWire.get(integer()),qty=integer(),flags=byte(),mode=flags&3;
+          assert(entry && flags<=6 && mode!==3,'第 '+n+' 层第 '+(w+1)+' 波含未知敌人或配置。');
+          const pressure=mode?{mode:mode===1?'fixed':'minimum',value:byte()-100}:null;
+          const recovery=flags&4?{delay:real(),rate:real()}:null;
+          wave.push({id:entry.id,qty,pressure,recovery});
+        }
+        waves.push(wave);
+      }
+      floors[n]={limit,rest:Boolean(rest),waves};
+    }
+    assert(offset===bytes.length,'种子末尾有多余数据。');
+    const plan=normalize({name,total,floors});
+    assert(encode(plan)===code,'种子格式无效，请重新复制。');
+    return plan;
+  }
+  window.DreamBlueprintModel={catalog,newSlot,defaultFloor,floorAt,demo,normalize,encode,decode};
+})();
+</script>
+<script>
+(() => {
+  const model = window.DreamBlueprintModel;
+  const root = document.getElementById('free-dream');
+  const el = id => root.querySelector('#fd-' + id);
+  const bind = (id, event, handler) => el(id).addEventListener(event, handler);
+  const listen = (id, fn) => bind(id, 'click', fn);
+  const pageSize = 5;
+  const catalog = new Map(model.catalog.map(item => [String(item.id),item]));
+  const isBoss = id => catalog.get(id)?.kind === '首领';
+  const enemyGroups = new Map();
+  for (const item of model.catalog) {
+    if (!enemyGroups.has(item.kind)) {
+      const group=document.createElement('optgroup');group.label=item.kind;
+      enemyGroups.set(item.kind,group);el('enemy').append(group);
+    }
+    enemyGroups.get(item.kind).append(new Option(item.name,String(item.id)));
+  }
+  let draft = model.demo(), selected = 1, waveIndex = 0, slotIndex = 0;
+  let clipped = {}, incoming = null, simulation = null;
+  const nameOf = id => catalog.get(String(id))?.name || String(id);
+  const floorAt = () => model.floorAt(draft,selected);
+  function range(input, options = {}) {
+    const n = input.valueAsNumber;
+    const min = options.min ?? 0, max = options.max ?? Number.MAX_SAFE_INTEGER;
+    if (!Number.isFinite(n) || n<min || n>max || (options.integer && !Number.isSafeInteger(n))) {
+      throw Error('请检查「'+input.closest('label').firstChild.textContent+'」的数值。');
+    }
+    return n;
+  }
+  function errorText(e) { el('message').textContent = e.message; }
+  const draftKey = 'yingjing-yanwu.dream-blueprint.draft.v1';
+  function store() {
+    try {
+      const code = model.encode(draft);
+      localStorage.setItem(draftKey, JSON.stringify({code, selected, waveIndex, slotIndex}));
+    } catch {
+      // A browser may disable storage for local files. Seed export still works.
+    }
+  }
+  function dirty(message = '') {
+    el('message').textContent = message; el('export').hidden = true;
+    draw(); store();
+  }
+  function updateFloor(change) {
+    const f = floorAt();
+    try {
+      change(f);
+      draft.floors[selected] = f;
+      dirty();
+    } catch (e) { errorText(e); draw(); }
+  }
+  function addChip(parent, caption, selectedItem, click) {
+    const b = document.createElement('button'); b.type='button'; b.textContent=caption;
+    b.setAttribute('aria-pressed',String(selectedItem)); b.onclick=click; parent.append(b);
+    return b;
+  }
+  function timerText(limit) { return limit ? '限时 '+limit+' 秒' : '不限时'; }
+  function pressureText(slot) {
+    return slot.pressure ? (slot.pressure.mode==='fixed'?'固定压力 ':'最低压力 ')+slot.pressure.value : '原生压力';
+  }
+  function recoveryText(slot) {
+    return slot.recovery ? '脱压 '+slot.recovery.delay+' 秒后，每秒回 '+slot.recovery.rate+'%' : '额外回气关闭';
+  }
+  function describeWave(wave) { return wave.map(s => nameOf(s.id)+' ×'+s.qty).join('、'); }
+  function chooseFloor(n) { selected=n; waveIndex=slotIndex=0; draw(); }
+  function draw() {
+    const f = floorAt(), page=Math.floor((selected-1)/pageSize);
+    waveIndex=Math.max(0,Math.min(waveIndex,f.waves.length-1));
+    const wave=f.waves[waveIndex]; slotIndex=Math.max(0,Math.min(slotIndex,wave.length-1));
+    const slot=wave[slotIndex];
+    el('name').value=draft.name; el('total').value=draft.total; el('jump').value=selected;
+    el('title').textContent='第 '+selected+' 层'; el('index-label').textContent='共 '+draft.total+' 层';
+    el('limit').value=f.limit; el('rest').checked=f.rest;
+    const list=el('floors'); list.replaceChildren();
+    for(let n=page*pageSize+1;n<=Math.min(draft.total,(page+1)*pageSize);n++){
+      const floor=model.floorAt(draft,n), b=addChip(list,'',n===selected,()=>chooseFloor(n));
+      b.className='fd-floor';const num=document.createElement('b'),label=document.createElement('span');
+      num.textContent=String(n).padStart(2,'0');label.textContent=nameOf(floor.waves[0][0].id)+' · '+floor.waves.length+' 波';
+      b.append(num,label);
+    }
+    el('prev').hidden=el('next').hidden=draft.total<=pageSize;
+    el('prev').disabled=page===0; el('next').disabled=(page+1)*pageSize>=draft.total;
+    el('up').disabled=selected===1;el('down').disabled=selected===draft.total;
+    el('waves').replaceChildren();f.waves.forEach((w,i)=>addChip(el('waves'),'第 '+(i+1)+' 波',i===waveIndex,()=>{waveIndex=i;slotIndex=0;draw();}));
+    el('units').replaceChildren();wave.forEach((s,i)=>addChip(el('units'),nameOf(s.id)+' ×'+s.qty,i===slotIndex,()=>{slotIndex=i;draw();}));
+    el('del-wave').disabled=f.waves.length===1;el('del-unit').disabled=wave.length===1;
+    el('unit-label').textContent='第 '+(waveIndex+1)+' 波 · 同时登场';
+    el('enemy').value=String(slot.id);el('qty').value=slot.qty;
+    const boss=isBoss(slot.id), pressure=boss ? slot.pressure : null;
+    el('pressure-settings').hidden=!boss;
+    el('pressure').disabled=!boss;el('pressure').value=pressure?.mode ?? 'native';
+    el('pressure-value').disabled=!pressure;el('pressure-value').value=pressure?.value ?? '';
+    el('rate').value=slot.recovery?.rate ?? 0;el('delay').value=slot.recovery?.delay ?? 0;el('delay').disabled=!slot.recovery;
+    el('recovery-summary').textContent=slot.recovery ? '该组敌人'+recoveryText(slot)+' 最大杀气。' : '回气率为 0 时，关闭该组敌人的额外回气。';
+  }
+  function resize() {
+    try {
+      const total=range(el('total'),{min:1,integer:true}),last=draft.total;
+      if(total===last) return;
+      const shadow={...draft.floors},stash={...clipped};
+      for(const k of Object.keys(shadow)) if(Number(k)>total) {stash[k]=shadow[k];delete shadow[k];}
+      for(const k of Object.keys(stash)) if(Number(k)<=total) {shadow[k]=stash[k];delete stash[k];}
+      const next={...draft,total,floors:shadow};model.normalize(next);
+      draft=next;clipped=stash;selected=Math.min(selected,total);waveIndex=slotIndex=0;
+      dirty(total<last ? '已缩至 '+total+' 层。本次编辑中调回总层数可恢复移出的编排。':'');
+    } catch(e){errorText(e);el('total').value=draft.total;}
+  }
+  function move(by) {
+    const target=selected+by, original=floorAt(), other=model.floorAt(draft,target);
+    draft.floors[selected]=other;draft.floors[target]=original;selected=target;dirty();
+  }
+  function view(read) {
+    el('write').hidden=read;el('read').hidden=!read;
+    el('tab-read').setAttribute('aria-pressed',String(read));el('tab-write').setAttribute('aria-pressed',String(!read));
+  }
+  listen('tab-write',()=>view(false));listen('tab-read',()=>view(true));
+  bind('name','input',()=>{draft.name=el('name').value;el('export').hidden=true;el('message').textContent='';});
+  bind('name','change',store);
+  bind('total','change',resize);
+  bind('total','keydown',e=>{if(e.key==='Enter'){e.preventDefault();resize();}});
+  function jump() {
+    try {chooseFloor(range(el('jump'),{min:1,max:draft.total,integer:true}));}
+    catch(e){errorText(e);el('jump').value=selected;}
+  }
+  listen('go',jump); bind('jump','keydown',e=>{if(e.key==='Enter')jump();});
+  listen('prev',()=>chooseFloor((Math.floor((selected-1)/pageSize)-1)*pageSize+1));
+  listen('next',()=>chooseFloor((Math.floor((selected-1)/pageSize)+1)*pageSize+1));
+  listen('up',()=>move(-1));listen('down',()=>move(1));
+  bind('limit','change',()=>updateFloor(f=>{f.limit=range(el('limit'));}));
+  bind('rest','change',()=>updateFloor(f=>{f.rest=el('rest').checked;}));
+  listen('add-wave',()=>updateFloor(f=>{f.waves.splice(waveIndex+1,0,[model.newSlot()]);waveIndex++;slotIndex=0;}));
+  listen('del-wave',()=>updateFloor(f=>{f.waves.splice(waveIndex,1);waveIndex=Math.min(waveIndex,f.waves.length-1);slotIndex=0;}));
+  listen('add-unit',()=>updateFloor(f=>{const wave=f.waves[waveIndex];wave.push(model.newSlot());slotIndex=wave.length-1;}));
+  listen('del-unit',()=>updateFloor(f=>{const wave=f.waves[waveIndex];wave.splice(slotIndex,1);slotIndex=Math.min(slotIndex,wave.length-1);}));
+  function editSlot(change) {updateFloor(f=>change(f.waves[waveIndex][slotIndex]));}
+  bind('enemy','change',()=>editSlot(s=>{
+    const id=catalog.get(el('enemy').value).id;
+    if(!isBoss(s.id) || !isBoss(id)) s.pressure=null;
+    s.id=id;
+  }));
+  bind('qty','change',()=>editSlot(s=>{s.qty=range(el('qty'),{min:1,integer:true});}));
+  bind('pressure','change',()=>editSlot(s=>{const mode=el('pressure').value;s.pressure=mode==='native'?null:{mode,value:s.pressure?.value??0};}));
+  bind('pressure-value','change',()=>editSlot(s=>{s.pressure.value=range(el('pressure-value'),{min:-100,max:100,integer:true});}));
+  bind('rate','change',()=>editSlot(s=>{const rate=range(el('rate'));s.recovery=rate===0?null:{delay:s.recovery?.delay??0,rate};}));
+  bind('delay','change',()=>editSlot(s=>{s.recovery.delay=range(el('delay'));}));
+  listen('share',()=>{
+    try{const code=model.encode(draft);el('output').value=code;el('export').hidden=false;el('message').textContent='已生成 '+draft.total+' 层挑战种子。';}
+    catch(e){el('export').hidden=true;errorText(e);}
+  });
+  listen('copy',async()=>{
+    try{await navigator.clipboard.writeText(el('output').value);el('message').textContent='种子已复制。';}
+    catch{el('output').focus();el('output').select();el('message').textContent='种子已选中，可使用系统复制。';}
+  });
+  function clearRead() {
+    incoming=null;simulation=null;el('preview').hidden=true;el('sim').hidden=true;el('error').textContent='';
+  }
+  function inspect(n) {
+    const f=model.floorAt(incoming,n);
+    el('read-index').value=n;el('read-floor').textContent='第 '+n+' 层 · '+timerText(f.limit)+(f.rest?' · 清层补给':'');
+    const list=el('read-waves');list.replaceChildren();
+    f.waves.forEach((wave,i)=>{
+      const title=document.createElement('strong');title.textContent='第 '+(i+1)+' 波';list.append(title);
+      for(const slot of wave){
+        const details=isBoss(slot.id) ? pressureText(slot)+' · '+recoveryText(slot) : recoveryText(slot);
+        const line=document.createElement('p');line.textContent=nameOf(slot.id)+' ×'+slot.qty+'　'+details;list.append(line);
+      }
+    });
+  }
+  function decode() {
+    clearRead();
+    try {
+      incoming=model.decode(el('input').value);el('preview').hidden=false;
+      el('read-title').textContent=incoming.name;el('read-count').textContent='共 '+incoming.total+' 层';
+      el('start').disabled=false;inspect(1);
+    } catch(e){el('error').textContent=e.message;}
+  }
+  bind('input','input',clearRead);listen('decode',decode);
+  listen('as-reader',()=>{view(true);el('input').value=el('output').value;decode();});
+  function inspectEntered() {
+    try{inspect(range(el('read-index'),{min:1,max:incoming.total,integer:true}));el('error').textContent='';}
+    catch(e){el('error').textContent=e.message;}
+  }
+  listen('read-go',inspectEntered);bind('read-index','keydown',e=>{if(e.key==='Enter')inspectEntered();});
+  function drawSim() {
+    const {floor,wave,elapsed,status}=simulation;
+    el('sim').hidden=false;el('clear').hidden=el('time').hidden=status!=='running';el('start').disabled=status==='running';
+    if(status==='won'){el('sim-title').textContent='蓝图通关';el('sim-detail').textContent='已完成 '+incoming.total+' / '+incoming.total+' 层。';return;}
+    const f=model.floorAt(incoming,floor), remaining=f.limit ? Math.max(0,f.limit-elapsed) : null;
+    el('sim-title').textContent='第 '+floor+' / '+incoming.total+' 层 · 第 '+(wave+1)+' / '+f.waves.length+' 波';
+    if(status==='lost'){el('sim-detail').textContent='本层限时已耗尽，挑战结束。';return;}
+    el('sim-detail').textContent=(remaining===null ? '本层不限时':'本层剩余 '+remaining+' 秒')+'　'+describeWave(f.waves[wave]);
+    el('clear').textContent=wave+1<f.waves.length?'清除本波':floor<incoming.total?'清层并进入下一层':'完成末层';
+  }
+  listen('start',()=>{simulation={floor:1,wave:0,elapsed:0,status:'running'};drawSim();});
+  listen('time',()=>{
+    const f=model.floorAt(incoming,simulation.floor);simulation.elapsed+=10;
+    if(f.limit && simulation.elapsed>=f.limit)simulation.status='lost';drawSim();
+  });
+  listen('clear',()=>{
+    const f=model.floorAt(incoming,simulation.floor);
+    if(simulation.wave+1<f.waves.length)simulation.wave++;
+    else if(simulation.floor<incoming.total){simulation.floor++;simulation.wave=0;simulation.elapsed=0;}
+    else simulation.status='won';
+    drawSim();
+  });
+  function restore() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(draftKey));
+      if (!saved) return;
+      draft = model.decode(saved.code);
+      if (Number.isSafeInteger(saved.selected)) selected = Math.max(1, Math.min(draft.total, saved.selected));
+      if (Number.isSafeInteger(saved.waveIndex)) waveIndex = saved.waveIndex;
+      if (Number.isSafeInteger(saved.slotIndex)) slotIndex = saved.slotIndex;
+    } catch {
+      // Open the built-in blueprint if no readable draft is available.
+    }
+  }
+  restore();
+  draw();
+})();
+</script>
+</body>
+</html>

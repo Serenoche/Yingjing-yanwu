@@ -61,9 +61,10 @@ function Defense:attackColor(bullet, sourceAction, details)
     return ok and color or "unknown", ok and color and "bullet-tag" or "unavailable"
 end
 
-function Defense:observe(kind, route, attacker, bullet, sourceAction, details)
+function Defense:observe(kind, route, attacker, bullet, sourceAction, details, ability)
     local source = address(attacker)
     if not source or source == self.pawnAddress or not self.challenge:owns(attacker) then return end
+    if route=="counter" and self.performance then self.performance(attacker,ability,route) end
     local gameTime = self.gameplay:GetTimeSeconds(self.pawn)
     local last = self.last[kind]
     if not last or last.gameTime ~= gameTime then
@@ -73,7 +74,7 @@ function Defense:observe(kind, route, attacker, bullet, sourceAction, details)
     if last.sources[source] then return end
     local color, evidence = self:attackColor(bullet, sourceAction, details)
     local realTime = self.gameplay:GetRealTimeSeconds(self.pawn)
-    if self.credit(kind, gameTime, realTime, color, route, evidence) then
+    if self.credit(kind, gameTime, realTime, color, route, evidence, ability) then
         last.sources[source] = true
     end
 end
@@ -147,7 +148,9 @@ function Defense:watchExecutions()
         local target = unwrap(info.Target)
         if not self.challenge:owns(target) then return end
         self.executions[abilityId] = { target = target:GetAddress(), stage = self.challenge.ownedActors }
+        if self.performance then self.performance(target,ability,"execution") end
     end)
+    self.executionPlaysReady = started
     print(("[PBZBloodyPalace] countdown execution hooks play=%s end=%s\n")
         :format(tostring(started), tostring(ended)))
 end
@@ -197,18 +200,20 @@ function Defense.new(pawn, challenge, gameplay, active, credit)
     -- this bool. The separate perfect counter consumes its own deflect frame.
     local evade = self:watch(DODGE .. "OnEvadeDamage", "evade", function(ability, source, bullet, perfect)
         if unwrap(perfect) == true and ability.EvadedDamage == true then
-            self:observe("dodge", "evade", unwrap(source), bullet)
+            self:observe("dodge", "evade", unwrap(source), bullet, nil, nil, ability)
         end
     end)
     local counter = self:watch(COUNTER, "counter", function(ability, _, receiveFrame)
         local result, frame = ability["Current Frame"], unwrap(receiveFrame)
         if result then
             self:observe("dodge", "counter", result.SourceAvatar,
-                frame and frame.Bullet or result.SourceBullet, frame and frame.SourceAction or result.SourceAction)
+                frame and frame.Bullet or result.SourceBullet, frame and frame.SourceAction or result.SourceAction, nil, ability)
         end
     end)
     print(("[PBZBloodyPalace] countdown signals guard=%s impact=%s evade=%s counter=%s\n")
         :format(tostring(guard), tostring(impact), tostring(evade), tostring(counter)))
+    self.mingzhuSignalsReady = guard and evade and counter
+    self.counterReady = counter
     local watched, failure = pcall(self.watchExecutions, self)
     if not watched then print("[PBZBloodyPalace] countdown execution unavailable: " .. tostring(failure) .. "\n") end
     return self

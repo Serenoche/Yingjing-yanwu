@@ -26,7 +26,8 @@ local Music = require("BattleMusic")
 local Difficulty = require("GameplayDifficulty")
 local PalaceMechanics = require("BloodyPalaceMechanics")
 local PalaceFormation = require("DreamPalaceFormation")
-local PalaceProgress = require("BloodyPalaceProgress")
+local Blueprint = require("DreamBlueprintCombat")
+local Limits = require("ArenaLimits")
 local Challenge = {}
 Challenge.__index = Challenge
 
@@ -284,7 +285,9 @@ local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, sc
     local authored = nativeEncounter and scene.lengtuSpawn
     local placement = scene.palacePlacement
     local points = placement and (entry.regularMob and placement.mobs or placement.bosses) or scene.spawnPoints
-    local separation = placement and placement.spawnSeparation or 750
+    if entry.blueprint then points = Blueprint.positions(scene, entry.regularMob) end
+    local separation = entry.blueprint and math.max(350, (entry.capsuleRadius or 80) * 2 + 25)
+        or placement and placement.spawnSeparation or 750
     local candidates = authored and { authored.location }
         or spawnSlot and { points[spawnSlot] } or points
     local preferred = not placement and not authored and not spawnSlot
@@ -298,7 +301,7 @@ local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, sc
         for _, candidate in ipairs(candidates) do points[#points + 1] = candidate end
         candidates = points
     end
-    local minimumDistance = entry.regularMob and 1100 or (spawnClearance or 3000)
+    local minimumDistance = entry.blueprint and 1050 or entry.regularMob and 1100 or (spawnClearance or 3000)
     local failures = {}
     for index, candidate in ipairs(candidates) do
         local top = { X = candidate.X, Y = candidate.Y, Z = authored and candidate.Z + 300 or scene.spawnTrace.top }
@@ -325,7 +328,14 @@ local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, sc
                 local location = { X = ground.X, Y = ground.Y, Z = ground.Z + (entry.capsuleHalfHeight or 180) + 6 }
                 local clear = true
                 for _, actor in ipairs(occupied or {}) do
-                    if valid(actor) and distanceSquared(location, actor:K2_GetActorLocation()) < separation^2 then clear = false end
+                    if valid(actor) then
+                        local clearance = separation
+                        if entry.blueprint and valid(actor.CapsuleComponent) then
+                            clearance = math.max(clearance, (entry.capsuleRadius or 80)
+                                + actor.CapsuleComponent:GetScaledCapsuleRadius() + 25)
+                        end
+                        if distanceSquared(location, actor:K2_GetActorLocation()) < clearance^2 then clear = false end
+                    end
                 end
                 if not clear then failure = "与已有首领距离不足" .. separation
                 elseif distanceSquared(location, playerPosition) < minimumDistance^2 then failure = "与玩家距离不足" .. minimumDistance
@@ -423,6 +433,7 @@ function Challenge.new(entry, enemyCycle, profilePath, playerCycle, skillLevel, 
     end
     local self = setmetatable({
         entry = entry, enemyCycle = enemyCycle, profilePath = profilePath,
+        arenaLimits = Limits.copy(slots.arenaLimits, mode),
         playerCycle = playerCycle, skillLevel = skillLevel, slot = resetSlot or RESET_SLOT,
         cyclePrefix = slots.cyclePrefix or "PBZArenaCycle", history = readHistory(profilePath),
         status = "waiting", message = "等待" .. scene.name .. "的挑战场地加载",
@@ -465,6 +476,7 @@ function Challenge:menuState(available)
     local arena = self.scene.runtimeModule and require(self.scene.runtimeModule)
     return {
         available = available, bossId = self.entry.id, bossName = self.entry.name,
+        arenaLimits = Limits.copy(self.arenaLimits, self.mode),
         recoveryMessage = self.status == "error" and self.message or self.bossRecoveryMessage,
         playerCycle = self.playerCycle or 0, enemyCycle = self.enemyCycle, skillLevel = self.skillLevel or 0,
         history = self.history, profilePath = self.profilePath, category = self.entry.category, mode = self.mode,
@@ -633,6 +645,7 @@ function Challenge:command(gameplay, system, pawn, realNow, command)
         end
         self.skillLevel = selectedSkill
         self.difficultyMode, self.customPressure = difficulty, customPressure
+        self.arenaLimits = Limits.copy(settings.arenaLimits or self.arenaLimits, self.mode)
         self.customPlayer, self.customProfiles = customPlayer, customProfiles
         self.musicId = Music.normalize(settings.musicId or self.musicId)
         self.entry, self.playerCycle, self.enemyCycle = entry, playerCycle, enemyCycle
@@ -642,6 +655,7 @@ function Challenge:command(gameplay, system, pawn, realNow, command)
         or (not self.scene.runtimeModule and self.status ~= "error"))) then return end
     self:checkpointLoadout(pawn,self.slot)
     if victory then Victory.close() else Menu.close() end
+    Limits.close(self)
     self.bossRecoveryRetried, self.bossRecoveryMessage = nil, nil
     self.view, self.bellOpen = nil, false
     self.status, self.message, self.reloadAt = "resetting", "正在重读挑战存档", realNow
@@ -668,6 +682,52 @@ function Challenge:owns(actor)
         candidate = owner
     end
     return false
+end
+
+local function objectAddress(object)
+    return valid(object) and object:GetAddress() or nil
+end
+
+-- Cleanup ownership also covers friendly summons and placement helpers. Only
+-- combatants establish damage attribution for this rule.
+local function noHitCombatant(run, actor, address)
+    for _, boss in ipairs(run.bosses) do
+        if objectAddress(boss) == address then return true end
+    end
+    if run.nativeSquad and run.nativeSquad:owns(actor) then return true end
+    local summons = run.lengtu and run.lengtu.summons
+    if summons and summons:owns(actor) then return summons.actors[address].kind == "enemy" end
+    for _, mount in ipairs(run.mounts or {}) do
+        if objectAddress(mount.horse) == address or objectAddress(mount.rider) == address then return true end
+    end
+    local arena = run.chiLianArena
+    if arena and arena.snakeClass and actor:IsA(arena.snakeClass) then
+        -- The native snakes have no Owner. Their live spawners retain the exact actor.
+        for _, spawner in ipairs(arena.spawners) do
+            if valid(spawner) and objectAddress(spawner.SnakeActor) == address then return true end
+        end
+    end
+end
+
+function Challenge:ownsNoHitEnemy(source, pawn)
+    if not valid(pawn) or self.reloadAt or self.reloadRequested or self.status == "won" then return false end
+    local player, world = pawn:GetAddress(), objectAddress(pawn:GetWorld())
+    if not world or (self.encounterWorld and self.encounterWorld ~= world)
+        or (self.pawnAddress and self.pawnAddress ~= player) then return false end
+    local seen = {}
+    local function resolve(actor)
+        local address = objectAddress(actor)
+        if not address or seen[address] or objectAddress(actor:GetWorld()) ~= world then return end
+        seen[address] = true
+        if address == player then return false end
+        local enemy = noHitCombatant(self, actor, address)
+        if enemy ~= nil then return enemy end
+        -- A projectile may have a helper for an owner and a different instigating pawn.
+        local instigator = resolve(actor:GetInstigator())
+        if instigator ~= nil then return instigator end
+        return resolve(actor:GetOwner())
+    end
+    return resolve(source) == true
 end
 
 function Challenge:clearMounts()
@@ -818,6 +878,12 @@ function Challenge:closeMobPressure()
 end
 
 function Challenge:clearStage(retirePracticeBossBars, keepGauntletPreload)
+    self.noHitBossDeathAt = nil
+    if keepGauntletPreload then
+        if self.arenaEffects then self.arenaEffects:setEnemies({}) end
+    else
+        Limits.close(self)
+    end
     self.bossRecoveryState = nil
     self.palaceFormationRetry = nil
     if not keepGauntletPreload then closeGauntletPreload(self, "stage-cleared") end
@@ -825,6 +891,10 @@ function Challenge:clearStage(retirePracticeBossBars, keepGauntletPreload)
     if not retirePracticeBossBars then self.practicePhaseTransition, self.phasePreloadPlan, self.phasePreloadScope = nil, nil, nil end
     self:closeStagePressure()
     self:closeMobPressure()
+    if self.leiDangCannon then
+        self.leiDangCannon:close()
+        self.leiDangCannon = nil
+    end
     if self.fengXuePursuit then
         self.fengXuePursuit:close()
         self.fengXuePursuit = nil
@@ -846,10 +916,6 @@ function Challenge:clearStage(retirePracticeBossBars, keepGauntletPreload)
     end
     self.engageRequests, self.engageNextPoll, self.engageNextLog = nil, nil, nil
     self.groupAggro = nil
-    if self.tieYuCombo then
-        self.tieYuCombo:close()
-        self.tieYuCombo = nil
-    end
     -- Remove only this encounter's actors and owner-linked summons. Never scan
     -- by location alone: the scene's authored NPCs are not ours to destroy.
     local stage = self.entry.stages[self.stageIndex]
@@ -938,6 +1004,10 @@ local function spawnWait(self, gameplay, pawn, reason)
 end
 
 function Challenge:bindStagePressure(pawn)
+    if self.palace and self.palace.blueprint then
+        self.pressure = Blueprint.bindPressure(self, pawn)
+        return
+    end
     local rule = self.customPressure
     if self.palace then rule = self.entry.pressureFloor end
     if not rule then return end
@@ -974,6 +1044,11 @@ function Challenge:finishMountPreparation(gameplay, pawn)
         if not ready then spawnWait(self, gameplay, pawn, reason); return false end
     end
     self.boss, self.level = pending.actors[1], pending.levels[1]
+    local member = self.entry.stages[self.stageIndex].members[1]
+    if require("MingzhuConfig").isActive(self.palace) and self.palace.floor == 7
+        and member.id == "BP_Monster_JingYe" and #pending.actors == 1 and #self.mounts == 1 then
+        require("MingzhuJingYe").bind(self.mounts[1], pending.actors[1])
+    end
     self.mountPreparation = nil
     self.stagePreload = nil
     self:bindStagePressure(pawn)
@@ -1016,12 +1091,15 @@ function Challenge:spawnStage(gameplay, system, pawn)
         self.lionArena,self.lionArenaCleanupError=nil,nil
     end
     local stage = self.entry.stages[self.stageIndex]
-    if not self.palace and not self.bossMechanics then
+    local archerArena = #stage.members == 1 and stage.members[1].id == "BP_Monster_DuYanBoss"
+        and require("MingzhuConfig").isActive(self.palace)
+    if (not self.palace or archerArena) and not self.bossMechanics then
         local mechanics, reason = BossMechanics.new(pawn, gameplay, system, self.scene, stage)
         if reason then spawnWait(self, gameplay, pawn, reason); return false end
         self.bossMechanics = mechanics
     end
-    local slots, formationReason = PalaceFormation.prepare(self, stage, pawn)
+    local slots, formationReason
+    if not stage.blueprint then slots, formationReason = PalaceFormation.prepare(self, stage, pawn) end
     if formationReason then spawnWait(self, gameplay, pawn, formationReason); return false end
     if LionArena.required(stage) and not self.lionArena then
         local area,reason=LionArena.new(pawn,self.scene,gameplay,system)
@@ -1029,11 +1107,17 @@ function Challenge:spawnStage(gameplay, system, pawn)
         self.lionArena=area
     end
     if not self.palaceMechanics then
-        local mechanics, reason = PalaceMechanics.new(pawn, gameplay, system, self.scene, stage,
-            self.stageIndex < #self.entry.stages, not self.palace)
+        local mechanics, reason
+        if stage.blueprint then
+            mechanics, reason = Blueprint.mechanics(pawn, gameplay, system, self.scene, stage, self.entry.stages[self.stageIndex+1])
+        else
+            mechanics, reason = PalaceMechanics.new(pawn, gameplay, system, self.scene, stage,
+                self.stageIndex < #self.entry.stages, not self.palace)
+        end
         if reason then spawnWait(self, gameplay, pawn, reason); return false end
         self.palaceMechanics = mechanics
     end
+    Limits.open(self, pawn)
     local actors, levels = {}, {}
     local spawningMember
     local statCycles = self.palace and self.entry.statCycles or nil
@@ -1073,7 +1157,7 @@ function Challenge:spawnStage(gameplay, system, pawn)
             spawningMember = member
             local cycle = self.enemyCycle
             if self.palace then cycle = member.enemyCycle or stage.enemyCycle or cycle end
-            local recoveryPoints = self.retryingPalaceOpening and stage.regularMobs
+            local recoveryPoints = self.retryingPalaceOpening and member.regularMob
                 and PalaceFormation.recoveryPoints(self, index)
             local actor, level, reason, rejectedSlot = spawnBoss(member, cycle, gameplay, system, pawn, occupied, self.scene,
                 self.lengtu, self.mounts, prepareChiLian, self.palaceMechanics, member.statCycles or statCycles,
@@ -1126,10 +1210,15 @@ function Challenge:spawnStage(gameplay, system, pawn)
     end
     self.palaceFormationRetry = nil
     self.bosses = actors
-    if stage.cooperation == "tieyu" then
-        self.tieYuCombo = TieYuCombo.open(stage, actors, gameplay, pawn, gameplay:GetRealTimeSeconds(pawn),
-            self.entry.id, self.sceneId)
+    Limits.bindEnemies(self)
+    self.leiDangCannon = require("LeiDangPhaseCannon").start(stage, actors)
+    if not self.palace then
+        for index, actor in ipairs(actors) do
+            local member = stage.members[index]
+            if not member.regularMob then CombatSpawn.enableBossDialogue(actor, member.id) end
+        end
     end
+    TieYuCombo.open(stage, actors, self.entry.id, self.sceneId)
     RetryPreload.close(self)
     self.encounterWorld = pawn:GetWorld():GetAddress()
     self.ownedActors = {}
@@ -1235,6 +1324,12 @@ function Challenge:close(mapTransition)
 end
 
 function Challenge:fail(message)
+    if self.palace and self.palace.blueprint and self.palace.arenaEntered and self.palace.state ~= "result" then
+        self.palace.blueprintIssue = message
+        local ok = pcall(self.palace.finish, self.palace, self, self.lastPalaceTime or 0,
+            "invalid", self.palace.lastRealNow)
+        if ok then return end
+    end
     RetryPreload.close(self)
     self:closeStagePressure()
     if self.palace then self.palace:close() end
@@ -1376,15 +1471,31 @@ local function openRetryEntrance(run, pawn)
 end
 
 local function schedulePlayerRetry(run, pawn, at, message)
+    Limits.close(run)
     run.startedAt, run.reloadAt, run.groupAggro, run.awake = nil, at, nil, false
     run.status, run.message = "resetting", message
     openRetryEntrance(run, pawn)
+end
+
+local function finishNoHit(run, pawn, now, realNow, sample)
+    if not Limits.damaged(run) then return false end
+    if run.pawnAddress and run.pawnAddress ~= pawn:GetAddress() then return false end
+    sample = sample or (run.observer and run.observer:read(now)) or run.lastSample or {}
+    run.startedAt = run.startedAt or sample.startedAt or now
+    run:checkpointLoadout(pawn, run.slot)
+    run:record(pawn, sample, now, "failure")
+    run:closeTransition()
+    print("[PBZArenaLimitsR3] 无伤失败，敌方造成生命损失。\n")
+    schedulePlayerRetry(run, pawn, realNow + 1.5, "无伤失败，受到敌方伤害，正在重置本场")
+    return true
 end
 
 function Challenge:retryWhileSceneWaiting(gameplay, pawn, now)
     if self.palace or self.reloadRequested or self.reloadAt or not self.pawnAddress
         or self.status == "won" or self.status == "error" then return end
     local respawned = pawn:GetAddress() ~= self.pawnAddress
+    if not respawned and Limits.damaged(self)
+        and finishNoHit(self, pawn, now, gameplay:GetRealTimeSeconds(pawn)) then return end
     if not respawned and not (self.observer and self.observer:playerDead()) then return end
 
     self:checkpointLoadout(pawn,self.slot)
@@ -1407,6 +1518,7 @@ function Challenge:updateTransition(gameplay, system, pawn, now, realNow)
     -- Persistent resources stay on the same pawn as the stage changes.
     local sample = self.observer:read(now)
     self.lastSample = sample
+    if finishNoHit(self, pawn, now, realNow, sample) then return true end
     if sample.playerDead then
         if self.palace then self.palace:finish(self, now, "failure", realNow); return true end
         self:checkpointLoadout(pawn,self.slot)
@@ -1494,7 +1606,7 @@ function Challenge:updateTransition(gameplay, system, pawn, now, realNow)
                     hp = pawn.AttributeSetBase.Health.CurrentValue
                 end
                 print(("[PBZBloodyPalace] phase resources carried; floor=%d; stage=%d; hpBefore=%.2f; hpAfter=%.2f\n")
-                    :format(PalaceProgress.sourceFloor(self.palace.floor), self.stageIndex, carriedHp or hp, hp))
+                    :format(self.palace:sourceFloor(self.palace.floor), self.stageIndex, carriedHp or hp, hp))
                 self.stageFade:reveal(realNow)
                 self.palace.menu:releasePlayer()
                 self.palace:playMusic(self, realNow)
@@ -1611,6 +1723,9 @@ function Challenge:updateTransition(gameplay, system, pawn, now, realNow)
     if self.transitionStep == "in" and phase == "done" then
         self:closeTransition()
         if self.palace then
+            if self.palace.blueprint or require("MingzhuConfig").isActive(self.palace) then
+                self.palace.clockReadyAt, self.palace.relayFrozen = now, false
+            end
             self.status, self.message = "combat", "下一阶段开始，继续挑战"
             return true
         end
@@ -1792,6 +1907,7 @@ function Challenge:updateMenuOnly(gameplay, system, pawn, now)
 end
 
 function Challenge:restartAfterBossExit(reason, realNow)
+    Limits.close(self)
     local message = ("第 %d 阶段首领异常离场（%s）。"):format(self.stageIndex, reason)
     print(("[PBZXiguBossRecovery] scene=%s target=%s stage=%d restart=%s\n")
         :format(self.scene.id, self.entry.id, self.stageIndex, reason))
@@ -1813,6 +1929,10 @@ function Challenge:tick(gameplay, system, pawn, now)
         return
     end
     local realNow = gameplay:GetRealTimeSeconds(pawn)
+    if self.arenaLimitFault then error(self.arenaLimitFault,0) end
+    if self.arenaConduct and self.arenaLimits.noHit and not self.reloadAt then
+        if finishNoHit(self, pawn, now, realNow) then return end
+    end
     if self.palace then
         self.lastPalaceTime = now
         if self.palace:beforeTick(self, gameplay, system, pawn, now, realNow) then return end
@@ -1889,10 +2009,11 @@ function Challenge:tick(gameplay, system, pawn, now)
         require("PracticeHud").close()
     end
     if self.nativeSquad then
-        self.nativeSquad:update(not self.reloadAt and (self.awake or self.transitionStep == "engage")
-            and (not self.practice or self.practice.state.ai) or false)
+        local changed = self.nativeSquad:update(not self.reloadAt and (self.awake or self.transitionStep == "engage")
+            and (not self.practice or self.practice.state.ai) or false,
+            self.arenaEffects and (self.arenaLimits.enemyRegen or self.arenaLimits.shortStatus))
+        if changed then Limits.bindEnemies(self) end
     end
-    if self.tieYuCombo then self.tieYuCombo:update(pawn, realNow) end
     self:updateMounts()
     -- Native boss information follows owned living targets, independently of
     -- AI state and optional practice-control/panel retries.
@@ -2117,7 +2238,8 @@ function Challenge:tick(gameplay, system, pawn, now)
             self.openingLoadout = captured and loadout or nil
             if not captured then print("[PBZTestArenaNative] Opening loadout: " .. tostring(loadout) .. "\n") end
         end
-        self.status, self.message = "combat", "挑战计时中"
+        self.status = "combat"
+        self.message = self.palace and self.palace.practiceFloor and "热身进行中" or "挑战计时中"
     end
     if sample.playerDead then
         if self.palace then self.palace:finish(self, now, "failure", realNow); return end
@@ -2143,13 +2265,25 @@ function Challenge:tick(gameplay, system, pawn, now)
     end
     assert(not sample.bossMissing or sample.bossDead, "挑战首领已意外离场")
     if sample.bossDead then
+        if self.arenaLimitParts and self.arenaLimits.noHit then
+            if finishNoHit(self, pawn, now, realNow, sample) then return end
+            -- A native damage effect can resolve after this service call in the same frame.
+            if not self.noHitBossDeathAt then self.noHitBossDeathAt = now end
+            if now <= self.noHitBossDeathAt then return end
+        end
         if self.nativeSquad then self.nativeSquad:finish() end
         if not (self.palace and self.entry.stages[self.stageIndex].regularMobs) then
             for _, actor in ipairs(self.bosses) do pcall(clearBossFlow, actor) end
         end
         if self.startedAt or self.mode == "practice" then
             if self.stageIndex < #self.entry.stages then
-                if self.palace then self.palace:onStageDefeated(self, sample, realNow) end
+                if self.palace then
+                    if require("MingzhuConfig").isActive(self.palace) then
+                        self.palace.relaySpent = self.palace:currentFloorTime(self, sample.endedAt or now)
+                        self.palace.relayFrozen = true
+                    end
+                    self.palace:onStageDefeated(self, sample, realNow)
+                end
                 if self.stageIndex == 1 and usesPreparedPracticeTransition(self) then
                     self.practicePhaseTransition = {}
                 end
@@ -2158,6 +2292,7 @@ function Challenge:tick(gameplay, system, pawn, now)
                 return
             end
             if self.palace then self.palace:clearRound(self, sample, now, realNow); return end
+            Limits.close(self)
             if self.mode == "practice" then
                 self.report = { mode = "practice", bossId = self.entry.id, bossName = self.entry.name }
                 self.status, self.message = "won", "练习结束"
@@ -2177,6 +2312,8 @@ function Challenge:tick(gameplay, system, pawn, now)
             self.status, self.message = "resetting", "首领在进入战斗前倒下，正在重置挑战"
             self.reloadAt = realNow
         end
+    else
+        self.noHitBossDeathAt = nil
     end
 end
 
@@ -2192,6 +2329,11 @@ function Challenge:practiceKey(key, gameplay, pawn)
     end
     local name = ({ F5 = "ai", F6 = "enemyRegen", F7 = "invulnerable", F8 = "infiniteUltimate", F9 = "infiniteSpiritShadow" })[key]
     if not name then return false end
+    if name == "invulnerable" and self.arenaLimits and self.arenaLimits.noHit then
+        self.message = "已启用无伤限制，本场关闭 F7 防护"
+        print("[PBZArenaLimitsR3] " .. self.message .. "\n")
+        return true
+    end
     if not self.practice then self.practice = require("PracticeMode").new(pawn, gameplay:GetPlayerController(pawn, 0)) end
     local applied, reason
     if name == "invulnerable" then applied, reason = self.practice:cycleDamageMode()

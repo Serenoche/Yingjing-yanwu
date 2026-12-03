@@ -44,7 +44,7 @@ function Awards:watchMedicine()
     end
     local pre, post = RegisterHook(USE_MEDICINE, function(context, medicineId, count)
         before = nil
-        if self.closed or not palace.arenaEntered or palace.floor < 81 or palace.cleared >= 101 then return end
+        if self.closed or not palace.arenaEntered or palace.floor < (palace.tier and palace.tier.id == "mingzhu" and 21 or 81) or palace.cleared >= (palace.total or 101) then return end
         local ok, remaining = pcall(capture, context, medicineId, count)
         if ok then before = remaining else reportFailure(remaining) end
     end, function(context, medicineId)

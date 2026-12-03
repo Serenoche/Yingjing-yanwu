@@ -17,6 +17,7 @@ local SOUND_SUBSYSTEM = "/Script/ProjectPBZ.PBZSoundFXSubsystem"
 local milestoneFloors = {}
 for _, item in ipairs(Catalog) do
     if item.floor then milestoneFloors[item.floor] = true end
+    if item.mingzhuFloor then milestoneFloors[item.mingzhuFloor] = true end
 end
 
 local entries = {}

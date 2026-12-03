@@ -316,9 +316,12 @@ function Assert-PbzInstallAccess([bool] $Shared, $Maps, $Bridges) {
         Assert-PbzMoveReady $proxy
         Assert-PbzWriteReady $platform
     }
-    if ($Maps -and ($Maps.Before.Count -or $Maps.Next.Count)) {
+    if ($Maps -and ($Maps.Before.Count -or $Maps.Next.Count -or $Maps.LegacyMoves.Count)) {
+        foreach ($move in $Maps.LegacyMoves) { Assert-PbzMoveReady $move.From }
         Assert-PbzWriteReady $Maps.Folder
-        foreach ($name in $Maps.Before.Keys) { Assert-PbzMoveReady (Join-Path $Maps.Folder $name) }
+        foreach ($name in $Maps.Before.Keys) { Assert-PbzMoveReady (Get-PbzMapTarget $Maps.Folder $name) }
+        $parents = @($Maps.Next.Keys | ForEach-Object { Split-Path -Parent (Get-PbzMapTarget $Maps.Folder $_) } | Sort-Object -Unique)
+        foreach ($parent in $parents) { if ($parent -ine $Maps.Folder) { Assert-PbzWriteReady $parent } }
     }
     if ($Bridges) {
         foreach ($bridge in $Bridges.Files.Values) {

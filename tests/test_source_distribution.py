@@ -9,7 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_DIRS = {".git", "build", "dist", "local-inputs", "__pycache__", ".venv"}
 SOURCE_SUFFIXES = {
-    ".lua", ".js", ".py", ".cpp", ".asm", ".hpp", ".cs", ".ps1", ".cmd", ".json",
+    ".lua", ".js", ".py", ".cpp", ".hpp", ".cs", ".ps1", ".cmd", ".json",
     ".md", ".txt", ".yml", ".yaml", ".mit",
 }
 ROOT_FILES = {"LICENSE", ".gitignore", ".gitattributes", ".editorconfig"}
@@ -38,7 +38,8 @@ class SourceDistributionTests(unittest.TestCase):
                 relative = path.relative_to(ROOT)
                 self.assertFalse(LOCAL_DIRS.intersection(relative.parts))
                 self.assertFalse(path.is_symlink(), "Do not distribute links to local inputs")
-                self.assertTrue(path.name in ROOT_FILES or path.suffix.lower() in SOURCE_SUFFIXES,
+                self.assertTrue(path.name in ROOT_FILES or path.suffix.lower() in SOURCE_SUFFIXES
+                                or relative.as_posix() in {"tools/dream_blueprint.html", "tools/ue4ss_400_frame_compat/FrameGuard.asm"},
                                 "Binary, media, save, state or unreviewed file type")
                 data = path.read_bytes()
                 self.assertNotIn(b"\0", data, "Source must not embed a binary payload")

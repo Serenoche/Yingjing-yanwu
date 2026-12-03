@@ -70,7 +70,11 @@ package.loaded.ModFeaturesBridge = { list = function()
     return rows
 end }
 package.loaded.ModLoaderSettings = { read = function() return {} end, enabled = function() return true end }
-package.loaded.DisplayPreferences = { statusHudEnabled = function() return true end }
+local statusHudEnabled = true
+package.loaded.DisplayPreferences = {
+    statusHudEnabled = function() return statusHudEnabled end,
+    setStatusHudEnabled = function(value) statusHudEnabled = value; return true end,
+}
 package.loaded.ModFeatureInventory = { list = function()
     return {ue4ss = {}, pak = {{id = "DemoPackage", kind = "pak", label = "已安装"}}}
 end }
@@ -133,12 +137,19 @@ arrow = view.entries[1].style.increase
 queue(view.tabs[2])
 queue(arrow)
 local before = clicks
-assert(Home.update() and view.tab == 2 and #view.rows == 2)
+assert(Home.update() and view.tab == 2 and #view.rows == 1 and view.rows[1].id == "PBZTestArena")
 assert(clicks == before + 1, "a queued click from the cleared category must be discarded")
 assert(arrow.OnButtonBaseClicked.cleared)
 router.held.C = true
-assert(Home.update() and view.tab == 3 and #view.rows == 1)
+assert(Home.update() and view.tab == 3 and #view.rows == 3 and view.rows[1].id == "statusHud")
 router.held.C = false
+queue(view.entries[1].style.increase)
+assert(Home.update() and view.draft == false and statusHudEnabled)
+queue(view.saveButton)
+assert(Home.update() and statusHudEnabled == false)
+view:select(2)
+assert(view.draft == nil and not view.saveButton:GetIsEnabled() and view.entries[2].style.lastValue == "核心组件 · 锁定")
+assert(not view.entries[2].style.increase:GetIsEnabled() and not view.entries[2].style.increase.OnButtonBaseClicked.pulse)
 
 queue(view.tabs[1])
 assert(Home.update() and view.tab == 1)

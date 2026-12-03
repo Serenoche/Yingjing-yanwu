@@ -17,3 +17,6 @@ LICENSE text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
 .editorconfig text eol=lf
+# The released archive records the byte hashes of these Windows build inputs.
+src/runtime/release_210/Manifest.json -text diff
+docs/RELEASE_NOTES_2.2.0.md -text diff

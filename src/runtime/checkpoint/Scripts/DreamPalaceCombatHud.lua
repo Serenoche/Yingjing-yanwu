@@ -108,21 +108,38 @@ function Hud.mountFloorResult(canvas, withConfirm)
     nativeArt(result, "title", 196, 18, 700, 73)
     local title = text(result, 264, 56, 0, "heading", 53, ink)
     line(result, 264, 100, 565)
-    text(result, 264, 143, 0, "body", 34, paper, "本层奖励时间")
+    local rewardLabel = text(result, 264, 143, 0, "body", 34, paper, "本层奖励时间")
     text(result, 264, 196, 0, "body", 34, paper, "本层耗时")
     local reward = text(result, 829, 143, 1, "number", 42, paper)
     local spent = text(result, 829, 196, 1, "number", 42, paper)
     line(result, 196, 235, 633)
-    text(result, 196, 276, 0, "body", 40, paper, "本层时间")
+    local totalLabel = text(result, 196, 276, 0, "body", 40, paper, "本层时间")
     local total = text(result, 829, 276, 1, "number", 68, gold)
-    return { widget = result, title = title, reward = reward, spent = spent, total = total }
+    return { widget = result, title = title, rewardLabel = rewardLabel, totalLabel = totalLabel,
+        reward = reward, spent = spent, total = total }
 end
 
 function Hud.setFloorResult(view, result)
-    view.title:SetText(FText("通关" .. Timer.floorLabel(Progress.sourceFloor(result.floor))))
-    view.reward:SetText(FText(Timer.format(result.reward, false)))
-    view.spent:SetText(FText(Timer.format(result.spent, false)))
-    view.total:SetText(FText(Timer.format(result.reward - result.spent, false, true)))
+    view.title:SetText(FText("通关" .. (result.blueprint and ("第 %d 层"):format(result.floor) or Timer.floorLabel(Progress.sourceFloor(result.floor)))))
+    if result.warmup then
+        view.rewardLabel:SetText(FText("热身限时"))
+        view.reward:SetText(FText("不限时"))
+        view.spent:SetText(FText(Timer.format(result.spent, true)))
+        view.totalLabel:SetText(FText(""))
+        view.total:SetText(FText(""))
+        return
+    end
+    view.rewardLabel:SetText(FText(result.blueprint and "本层限时" or "本层奖励时间"))
+    view.totalLabel:SetText(FText(result.blueprint and "累计用时" or "本层时间"))
+    if result.blueprint then
+        view.reward:SetText(FText(result.limit == 0 and "不限时" or Timer.format(math.ceil(result.limit * 1000), true)))
+        view.spent:SetText(FText(Timer.format(result.spent, true)))
+        view.total:SetText(FText(Timer.format(result.totalSpent, true)))
+    else
+        view.reward:SetText(FText(Timer.format(result.reward, false)))
+        view.spent:SetText(FText(Timer.format(result.spent, false)))
+        view.total:SetText(FText(Timer.format(result.reward - result.spent, false, true)))
+    end
 end
 
 local function mount(view, root, kind)
@@ -178,10 +195,10 @@ end
 
 local function refresh(view, snapshot, now)
     if view.lastFloor ~= snapshot.floor then
-        view.floor:SetText(FText(Timer.floorLabel(Progress.sourceFloor(snapshot.floor))))
+        view.floor:SetText(FText((snapshot.blueprint and ("第 %d 层"):format(snapshot.floor) or Timer.floorLabel(Progress.sourceFloor(snapshot.floor)))))
         view.lastFloor = snapshot.floor
     end
-    local remaining = Timer.format(snapshot.remaining, true)
+    local remaining = snapshot.unlimited and "∞" or Timer.format(snapshot.remaining, true)
     if view.clockText ~= remaining then
         view.clock:SetText(FText(remaining))
         view.clockText = remaining

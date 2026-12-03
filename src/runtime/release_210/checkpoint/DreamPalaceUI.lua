@@ -321,7 +321,7 @@ function UI.illustration(screen, canvas, art, index)
 end
 
 function View:option(label, x, y, width, height, action, compact, captionColor)
-    local entry = { action = action }
+    local entry = { label = label, action = action }
     entry.button = UI.button(self.screen, label, x, y, width, height, function()
         self:choose(entry)
     end, self.layer, compact, not compact, captionColor)
@@ -333,6 +333,27 @@ function View:choose(entry)
     if not entry or self.closed then return end
     for i, item in ipairs(self.options) do
         if item == entry then
+            if self.blueprintNumber then
+                if self.blueprintNumber.index == i then
+                    self.blueprintNumber.box:SetKeyboardFocus()
+                    return
+                end
+                -- Committing may change the row list or the current floor.
+                -- Use the freshly drawn action, and skip rows that disappeared.
+                local function rowName(label)
+                    return ((label:match("^(.-)　") or label):gsub("%d+", "#"))
+                end
+                local key = rowName(item.label)
+                if not require("DreamBlueprintUI").finishNumber(self, true) then return end
+                for newIndex, candidate in ipairs(self.options) do
+                    if rowName(candidate.label) == key then
+                        self:select(newIndex, false)
+                        candidate.action()
+                        return
+                    end
+                end
+                return
+            end
             self:select(i, false)
             item.action()
             return
@@ -359,6 +380,7 @@ function View:select(index, playSound)
 end
 
 function View:removeLayer()
+    self.blueprintNumber, self.blueprintNotice = nil, nil
     if not self.layer then return end
     self:showSelection(nil)
     self.screen:releaseButtons(self.layer)
@@ -392,18 +414,29 @@ function View:rail(label, index, action)
     self:option(label, x, y, width, height, action)
 end
 
+local DIFFICULTY_ORDER = { "mingzhu", "nightmare", "sunk", "deep", "entry" }
+local regularStrength = "随着挑战进度攻击欲望逐渐变强，脱离压制后会逐渐回复杀气。"
+local lostProgress = "阵亡或超时判负，清空进度，无法续打。"
+local tenFloorRecovery = "每十层可回复所有资源。"
+local tenFloorTier = { floors = "一百零一层。", strength = regularStrength, save = "每十层可保存进度。",
+    recovery = tenFloorRecovery, failure = lostProgress }
 local DIFFICULTY_DESCRIPTIONS = {
-    nightmare = "击败强敌，独步天下的必经之路。",
-    sunk = "拥有更强的力量，依然充满挑战。",
-    deep = "高手不以击败弱小的敌人为荣。",
-    entry = "点到点的贴心呵护！",
+    mingzhu = { floors = "三十层。", strength = "拥有强烈的进攻欲望，脱离压制后会逐渐回复杀气。",
+        save = "每五层可保存进度并更换装备。", recovery = tenFloorRecovery, failure = lostProgress },
+    nightmare = { floors = "一百零一层。", strength = regularStrength, save = "每二十层可保存进度。",
+        recovery = "每二十层可回复所有资源。", failure = lostProgress },
+    sunk = tenFloorTier,
+    deep = tenFloorTier,
+    entry = { floors = "一百零一层。", strength = regularStrength, save = "每层可保存进度。",
+        recovery = tenFloorRecovery, failure = "阵亡可从存档点续打，超时仍可继续挑战。" },
 }
 
 function View:difficulty()
     self:header(Profile.name)
-    local description = self:difficultyDescription()
+    local showDescription = self:difficultyDescription()
     local count, zhuoshi = 0, Profile.zhuoshiUnlocked(self.path)
-    for _, tier in ipairs(Profile.tiers) do
+    for _, id in ipairs(DIFFICULTY_ORDER) do
+        local tier = Profile.tier(id)
         if not tier.assist or zhuoshi then
             count = count + 1
             if self.tier == tier.id then self.initialIndex = count end
@@ -413,10 +446,12 @@ function View:difficulty()
                 self:go("prep")
             end)
             self.options[count].details = function()
-                description:SetText(FText(DIFFICULTY_DESCRIPTIONS[tier.id]))
+                showDescription(DIFFICULTY_DESCRIPTIONS[id])
             end
         end
     end
+    self:rail("造梦", count + 1, function() self:go("blueprint") end)
+    self.options[count + 1].details = function() showDescription(nil) end
     self.extra = function() self.filter = 1; self:go("achievements") end
     self.footerText = "成就"
 end
@@ -455,19 +490,40 @@ UI.inkPanel = inkPanel
 
 function View:difficultyDescription()
     local screen, layer = self.screen, self.layer
-    local x, y, width, height = 1143, 243, 672, 218
-    inkPanel(screen, layer, x, y, width, height, .89)
+    local x, y, width = 1060, 228, 766
+    local rules = screen:place(screen:make("CanvasPanel"), x, y, width, 484, layer)
+    inkPanel(screen, rules, 0, 0, width, 484, .92)
+    local ochre = { SpecifiedColor = { R = .72, G = .45, B = .13, A = 1 }, ColorUseRule = 0 }
+    local red = { SpecifiedColor = { R = 1, G = .16, B = .13, A = 1 }, ColorUseRule = 0 }
+    local sections = {
+        { "floors", "层数", 62, 50 }, { "strength", "敌人强度", 119, 130 },
+        { "save", "存档", 253, 52 }, { "recovery", "回复", 313, 52 },
+    }
+    local bodies = {}
+    for _, section in ipairs(sections) do
+        local key, label, top, height = table.unpack(section)
+        local heading = screen:text(label, 48, top, 148, 50, false, rules, 26)
+        colorCaption(heading, ochre)
+        bodies[key] = screen:text("", 204, top, width - 250, height, false, rules, 25)
+        bodies[key]:SetAutoWrapText(true)
+    end
+    local failure = screen:text("", 48, 385, width - 96, 56, false, rules, 25)
+    colorCaption(failure, red)
 
-    local frame = screen:make("Overlay")
-    frame:SetVisibility(3)
-    screen:place(frame, x + 28, y + 20, width - 56, height - 40, layer)
-    local text = Style.text(screen.tree, "", false, 32)
-    text:SetAutoWrapText(true)
-    text:SetJustification(1)
-    local slot = frame:AddChildToOverlay(text)
-    slot:SetHorizontalAlignment(0)
-    slot:SetVerticalAlignment(2)
-    return text
+    local blueprint = screen:place(screen:make("CanvasPanel"), x, y, width, 218, layer)
+    inkPanel(screen, blueprint, 0, 0, width, 218, .89)
+    local hint = screen:text("自行编排楼层、波次与敌人规则，或读取其他玩家的挑战种子。",
+        56, 62, width - 112, 108, false, blueprint, 28)
+    hint:SetAutoWrapText(true)
+    hint:SetJustification(1)
+    return function(details)
+        rules:SetVisibility(details and 3 or 2)
+        blueprint:SetVisibility(details and 2 or 3)
+        if details then
+            for key, body in pairs(bodies) do body:SetText(FText(details[key])) end
+            failure:SetText(FText(details.failure))
+        end
+    end
 end
 
 function View:scoreboard(record, x, y)
@@ -476,7 +532,7 @@ function View:scoreboard(record, x, y)
     local headerLine = panelTexture(self.screen, DIALOG_ART, "T_ConfirmationLine")
     local rowLine = panelTexture(self.screen, SAVE_ART, "T_SaveLoadGameLine")
     panelImage(self.screen, self.layer, headerLine, x, y + 60, 628, 4, 1)
-    for index, row in ipairs(Profile.score(record)) do
+    for index, row in ipairs(Profile.score(record, self.tier)) do
         local top = y + 82 + (index - 1) * 57
         if index > 1 then
             panelImage(self.screen, self.layer, rowLine, x, top - 5, 628, 2, 1)
@@ -494,7 +550,7 @@ function View:prep()
     end
     local stats = Profile.read(self.path, self.tier)
     self:rail("进入幻境", 1, function()
-        local ok, saved = pcall(Progress.load, Profile.checkpoint(self.path, self.tier), self.tier == "entry")
+        local ok, saved = pcall(Progress.load, Profile.checkpoint(self.path, self.tier), self.tier == "entry", nil, self.tier)
         self.saved = ok and saved or nil
         self:enter()
     end)
@@ -585,12 +641,12 @@ end
 
 function View:showWarmupRoster(floor)
     if self.warmupRoster then self.warmupRoster:RemoveFromParent() end
-    self.warmupRoster = require("DreamPalaceWarmup").draw(self.screen, self.layer, floor)
+    self.warmupRoster = require("DreamPalaceWarmup").draw(self.screen, self.layer, floor, self.tier)
 end
 
 function View:warmup()
     self:header("热身")
-    local count = math.min(Progress.count, Profile.read(self.path, self.tier).bestReached)
+    local count = math.min(Profile.floorCount(self.tier), Profile.read(self.path, self.tier).bestReached)
     if count == 0 then
         self.screen:text("当前难度暂无已抵达楼层。", 150, 237, 1040, 70, false, self.layer, 36)
         return
@@ -649,7 +705,7 @@ function View:records()
         else
             self.screen:text(Profile.time(entry.milliseconds), 730, y + 8, 220, 39, false, self.layer, 25)
         end
-        self.screen:text(Profile.rank(entry.cleared), 1042, y + 8, 165, 39, true, self.layer, 27)
+        self.screen:text(Profile.rank(entry.cleared, self.tier), 1042, y + 8, 165, 39, true, self.layer, 27)
     end
 end
 
@@ -695,6 +751,18 @@ function View:practice(floor)
 end
 
 function View:back()
+    if self.page == "blueprint" then
+        local menu = require("DreamBlueprintUI")
+        if self.blueprintNumber then
+            if menu.numberBackspace(self) then return end
+            self.blueprintBackGuard = true
+            menu.finishNumber(self, false)
+            return
+        end
+        if self.blueprintBackGuard or menu.typingBackspace(self) then return end
+        self:go(menu.back(self))
+        return
+    end
     if PARENT[self.page] then self:go(PARENT[self.page]) else self.leave() end
 end
 
@@ -705,6 +773,23 @@ function View:restoreFocus()
 end
 
 function View:backState()
+    if self.page == "blueprint" then
+        local menu = require("DreamBlueprintUI")
+        if self.blueprintNumber or self.blueprintBackGuard then
+            local state = self:pageState()
+            if self.blueprintNumber and menu.numberBackspace(self) then
+                state.numberText = self.blueprintNumber.box:GetText():ToString()
+            end
+            return state
+        end
+        local fieldText = menu.dismissedField(self)
+        if fieldText ~= nil then
+            local state = self:pageState()
+            state.fieldText = fieldText
+            return state
+        end
+        return {page=menu.back(self)}
+    end
     if PARENT[self.page] then
         return { page = PARENT[self.page], tier = self.tier, filter = self.filter, gridPage = self.gridPage }
     end
@@ -729,6 +814,11 @@ function View:canHandleKeys()
 end
 
 function View:confirmNative()
+    if self.blueprintNumber then
+        require("DreamBlueprintUI").updateNumber(self)
+        return
+    end
+    if self.page == "blueprint" and require("DreamBlueprintUI").typing(self) then return end
     if self.confirmHeld then return end
     self:accept()
     self.confirmHeld = true
@@ -762,11 +852,16 @@ end
 
 function View:update()
     if self.closed then return false end
+    if self.blueprintBackGuard and not UI.backHeld(self.router) then self.blueprintBackGuard = nil end
     local focused = self:canHandleKeys()
     local hovered, mouse = UI.pointer(self.screen, self.input, self.pointerEntries)
     local layer = self.layer
     if not self.screen:update(mouse) or self.closed then return false end
     if self.session.dialog or self.layer ~= layer then return true end
+    if self.blueprintNumber then
+        require("DreamBlueprintUI").updateNumber(self)
+        return true
+    end
     local hoverChanged = hovered ~= self.lastMouseHover
     if hoverChanged then
         self.lastMouseHover = hovered
@@ -783,6 +878,7 @@ function View:update()
     elseif not focused and not mouse then active = nil end
     self:showSelection(active)
     if not focused and not mouse then return true end
+    if self.page == "blueprint" and require("DreamBlueprintUI").typing(self) then return true end
     local router = self.router
     local confirm = UI.confirmHeld(router)
     if confirm and not self.confirmHeld then
@@ -812,6 +908,10 @@ function View:close()
     self:removeLayer()
 end
 
+function View:blueprint()
+    require("DreamBlueprintUI").draw(self, UI)
+end
+
 function UI.open(session, screen, path, start, leave, openDialog, state, firstAssist)
     state = state or {}
     local self = setmetatable({ session = session, screen = screen, path = path, start = start, leave = leave, openDialog = openDialog,
@@ -825,6 +925,15 @@ function UI.open(session, screen, path, start, leave, openDialog, state, firstAs
         assert(valid(self.router) and valid(self.input), "浊梦原版输入接口未就绪")
         self:go(state.page or "difficulty")
         if state.index and state.page ~= "warmup" then self:select(state.index, false) end
+        if state.numberText ~= nil and state.page == "blueprint" then
+            self:choose(self.options[self.index])
+            if self.blueprintNumber then
+                self.blueprintNumber.box:SetText(FText(state.numberText))
+                self.blueprintNumber.box:SetKeyboardFocus()
+            end
+        elseif state.fieldText ~= nil and state.page == "blueprint" then
+            require("DreamBlueprintUI").restoreField(self, state.fieldText)
+        end
     end)
     if not ok then self:close(); error(failure, 0) end
     return self

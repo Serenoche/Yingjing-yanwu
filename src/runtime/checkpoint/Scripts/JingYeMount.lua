@@ -195,6 +195,7 @@ local function maintainDrivePose(self)
   local now=self.gameplay:GetRealTimeSeconds(self.player)
   if not finite(now)or now<self.registrationPoseAt then return end
   self.registrationPoseAt=nil
+  if self.mingzhuRidingStrategy then require("MingzhuJingYe").confirm(self) end
   registrationLog(self,'drive-state settled',poseFields(self))
  end)
  if not ok then self.registrationPoseAt=nil end

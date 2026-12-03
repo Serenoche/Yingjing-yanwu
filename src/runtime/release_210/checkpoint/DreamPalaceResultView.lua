@@ -243,7 +243,8 @@ function View:mount(report, exitLabel)
     local heading = screen:panel(132, 57, 960, 260)
     displayText(screen, face, heading, "结算", 108, IVORY, 0, 0, 580, 170)
     brush(screen, heading, line, 4, 171, 640, 5, { R = .91, G = .57, B = .38, A = .94 })
-    local subtitle = report.failure and ("浊梦 · " .. report.failure) or "浊梦"
+    local mode = report.blueprintTotal and "造梦" or "浊梦"
+    local subtitle = report.failure and (mode .. " · " .. report.failure) or mode
     displayText(screen, face, heading, subtitle, 48, GOLD, 5, 184, 760, 76)
     self.heading = { widget = heading }
 
@@ -257,9 +258,9 @@ function View:mount(report, exitLabel)
     end
     local rows = {
         { "完成时间", report.time },
-        { "结算时间", report.remaining },
-        { "职阶", report.tierName or "—" },
-        { report.warmupFloor and "热身楼层" or "通关层数", tostring(report.warmupFloor or report.cleared) },
+        { report.warmupFloor and "热身限时" or report.blueprintTotal and "本层余时" or "结算时间", report.remaining },
+        { report.blueprintTotal and "蓝图" or "职阶", report.tierName or "—" },
+        { report.warmupFloor and "热身楼层" or "通关层数", report.blueprintTotal and ("%d / %d"):format(report.cleared,report.blueprintTotal) or tostring(report.warmupFloor or report.cleared) },
     }
     for index, row in ipairs(rows) do
         local y = fullClear and (308 + (index - 1) * 78) or (343 + (index - 1) * 106)

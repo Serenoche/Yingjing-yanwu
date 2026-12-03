@@ -6,11 +6,14 @@ function Get-PbzLoaderBridgePayload {
     $manifestFile = Join-Path $folder 'Hashes.json'
     Assert-OrdinaryPath $manifestFile
     $manifest = Get-Content -LiteralPath $manifestFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($manifest.schemaVersion -ne 1 -or @($manifest.files.PSObject.Properties).Count -ne $pbzLoaderBridgeIds.Count) {
+    if ($manifest.schemaVersion -eq 2) { $requestedIds = @('PBZModFeaturesR1') }
+    elseif ($manifest.schemaVersion -eq 1) { $requestedIds = $pbzLoaderBridgeIds }
+    else { throw 'Unknown PBZModLoader companion manifest version.' }
+    if (@($manifest.files.PSObject.Properties).Count -ne $requestedIds.Count) {
         throw 'The PBZModLoader companion manifest is incomplete.'
     }
     $files = [ordered]@{}
-    foreach ($id in $pbzLoaderBridgeIds) {
+    foreach ($id in $requestedIds) {
         $hash = $manifest.files.$id
         if ($hash -cnotmatch '^[a-f0-9]{64}$') { throw "Invalid PBZModLoader companion hash: $id" }
         Assert-Hash (Join-Path $folder "$id/main.js") $hash
@@ -49,6 +52,13 @@ function New-PbzLoaderBridgeTransaction($Prior, $Payload) {
             if (!$priorHashes.Contains($id)) {
                 Write-Warning "Existing PBZModLoader mod retained: $id"
                 continue
+            }
+            if ($id -ceq 'PBZFrostEventR3' -and !$Payload.Contains($id)) {
+                Assert-OrdinaryPath $target
+                if ((Get-Hash $target) -cne $priorHashes[$id]) {
+                    Write-Warning "Preserving user-modified retired companion: $target"
+                    continue
+                }
             }
             Assert-Hash $target $priorHashes[$id]
             $current = $priorHashes[$id]

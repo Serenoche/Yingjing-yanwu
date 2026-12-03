@@ -9,6 +9,7 @@ local Portraits = require("PortraitLayout")
 local Profile = require("PlayerProfile")
 local Style = require("ParameterStyle")
 local UI = require("DreamPalaceUI")
+local Limits = require("ArenaLimits")
 
 local Menu, View = {}, {}
 View.__index = View
@@ -27,7 +28,9 @@ local LIST_ROW_HEIGHT = 62
 local REGION_PAGES = { target = true, targetChoice = true, scene = true, music = true }
 local SECTIONS = {
     { "character", "角色" }, { "target", "目标" }, { "scene", "场景" }, { "music", "音乐" },
+    { "limits", "难度限制" },
 }
+TITLES.limits = "难度限制"
 local reportedIconFadeFailure
 
 local function valid(value) return value and type(value.IsValid) == "function" and value:IsValid() end
@@ -195,7 +198,12 @@ function View:drawOverview()
     for index = 1, sectionCount do
         local section = SECTIONS[index]
         local x, y, width, height = UI.railPosition(index)
-        self:button(section[1], section[2], x, y, width, height, function()
+        local label = section[2]
+        if section[1] == "limits" then
+            local _, count = Limits.names(settings.arenaLimits)
+            label = label .. "　" .. count .. " / 9"
+        end
+        self:button(section[1], label, x, y, width, height, function()
             self.flow:open(section[1])
             self:render()
         end, { left = true, compact = false })
@@ -246,6 +254,22 @@ function View:drawOverview()
         { left = true, compact = false })
     self.notice = self:text("", 1143, 911, 650, 65, false, 23)
     self.notice:SetAutoWrapText(true)
+end
+
+function View:drawLimits()
+    local settings = self.flow.draft.settings
+    UI.inkPanel(self.screen, self.layer, 114, 189, 1535, 650, .89)
+    for index, rule in ipairs(Limits.rules) do
+        local key = rule[1]
+        local y = 213 + (index - 1) * 66
+        local label = (settings.arenaLimits[key] and "已启用　" or "未启用　") .. rule[2]
+        self:button("limit-" .. key, label, 150, y, 435, 60, function()
+            settings.arenaLimits[key] = not settings.arenaLimits[key] or nil
+            self:render()
+        end, {left = true})
+        self:text(rule[3], 630, y + 9, 970, 47, false, 26)
+    end
+    self:button("apply", "确定", 1514, 943, 290, 64, function() self:apply() end)
 end
 
 function View:changeParameter(index, delta)
@@ -792,7 +816,8 @@ function View:tickMusic()
 end
 
 function View:refreshBackground(page)
-    local key = page == "targetChoice" and "target" or page == "playerCustom" and "character" or page
+    local key = page == "targetChoice" and "target" or page == "limits" and "character"
+        or page == "playerCustom" and "character" or page
     if key == self.backgroundPage then return end
     remove(self.backgroundLayer)
     self.backgroundLayer, self.backgroundPage = nil, key
@@ -833,6 +858,7 @@ function View:render()
     self:text(title, 110, 62, 740, 91, true, 55)
     if page == "overview" then self:drawOverview()
     elseif page == "character" then self:drawCharacter()
+    elseif page == "limits" then self:drawLimits()
     elseif page == "playerCustom" then self:drawPlayerCustom()
     elseif self.flow.trainingFilters then self:drawTrainingTarget()
     elseif page == "target" or page == "targetChoice" then self:drawTarget()

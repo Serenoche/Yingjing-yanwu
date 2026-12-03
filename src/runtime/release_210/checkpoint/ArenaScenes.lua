@@ -107,6 +107,8 @@ byId.xigu.spawnTrace.worldStaticFallback = true
 
 local palacePlacement = require("DreamPalacePlacement")
 local dreamPalace = setmetatable({
+    -- Streamed XiGu actors can lack optional Blueprint fields during BeginPlay.
+    componentPointMask = true,
     bellSaveId = "PBZDreamPalaceBell",
     bellName = "浊梦之间",
     bellMetadataId = byId.xigu.bellSaveId,

@@ -7,7 +7,6 @@ local Screen = require("NativeScreen")
 local Art = require("ArtAssets")
 local Feedback = require("ParameterFeedback")
 local FirstEntry = require("FirstEntryPrompts")
-local DisplayPreferences = require("DisplayPreferences")
 local ModLoaderSettings = require("ModLoaderSettings")
 local Home = {}
 
@@ -209,6 +208,7 @@ local function settingsCopy(settings, mode)
     local customPlayer = PlayerCustom.copy(settings.customPlayer, cycle)
     return {
         mode = mode, bossId = entry.id, encounterId = entry.id,
+        arenaLimits = require("ArenaLimits").copy(settings.arenaLimits, mode),
         category = entry.category, playerCycle = cycle,
         enemyCycle = number(settings.enemyCycle, 6, 0),
         skillLevel = customPlayer.skill or Profile.normalizeSkillLevel(cycle,
@@ -805,7 +805,7 @@ local function bindRowArrow(screen, button, layer, callback)
 end
 
 function ModFeatures:enabled(row)
-    if row.kind == "feature" then return DisplayPreferences.statusHudEnabled() end
+    if row.kind == "feature" then return require("ArenaComponents").enabled(row.id) end
     if row.kind == "loader" and self.config then return ModLoaderSettings.enabled(self.config, row.id) end
 end
 
@@ -832,7 +832,9 @@ function ModFeatures:refresh()
         if row.kind == "loader" then
             hint = self.configReason or (editable and "保存后，下次启动生效。" or "此项无法修改。")
         elseif row.kind == "feature" then
-            hint = "保存后立即生效。"
+            hint = "保存后更新显示，组件保留安装。"
+        elseif row.kind == "corePak" then
+            hint = "本版本运行所需，保持启用。"
         else
             hint = row.protected and "演武本体 · 仅查看" or "仅查看"
         end
@@ -854,7 +856,7 @@ function ModFeatures:save()
         saved, reason = ModLoaderSettings.setEnabled(row.id, self.draft)
         if saved then self.config, self.configReason = ModLoaderSettings.read() end
     elseif row.kind == "feature" then
-        saved = DisplayPreferences.setStatusHudEnabled(self.draft)
+        saved, reason = require("ArenaComponents").setEnabled(row.id, self.draft)
     end
     if saved then
         self.saved = self.draft
@@ -935,11 +937,10 @@ function ModFeatures:readLocalInventory()
     local inventory, ue4ssReason, pakReason = require("ModFeatureInventory").list()
     inventory = inventory or {}
     self.reasons.ue4ss, self.reasons.pak = ue4ssReason, pakReason
-    self.groups.pak = inventory.pak or {}
+    self.groups.pak = require("ArenaComponents").managementRows(inventory.pak)
     local rows = {
         { id = "PBZTestArena", name = "影境演武（PBZTestArena）", kind = "ue4ss",
             label = "配置未知", protected = true },
-        { kind = "feature", name = "　　└ 异常状态条" },
     }
     for _, row in ipairs(inventory.ue4ss or {}) do
         if row.id:lower() == "pbztestarena" then
@@ -1113,6 +1114,7 @@ local function openPage(session, show)
 end
 
 function Home.open(menu, controller, defaults, onStart, palacePath, preferences)
+    require("ArenaComponents").requireReady()
     checked(menu, "找不到原版标题菜单")
     checked(controller, "找不到标题菜单的本地控制器")
     assert(type(onStart) == "function", "缺少 MOD 开始回调")

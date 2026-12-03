@@ -11,13 +11,14 @@ Profile.tiers = {
     { id = "sunk", name = "人使", cycle = 3, award = "clear-sunk" },
     { id = "deep", name = "鬼差", cycle = 4, award = "clear-deep" },
     { id = "entry", name = "浊使", cycle = 4, assist = true },
+    { id = "mingzhu", name = "冥主", cycle = 3, total = 30, initial = 300000, award = "clear-mingzhu" },
 }
 Profile.achievements = require("DreamPalaceAchievements")
 local Toast = require("DreamPalaceAchievementToast")
 
 local CLEAR_AWARDS = { r = "resume", l = "low-health" }
 local WIN_AWARDS = { n = "nonstop", w = "one-weapon", a = "no-accessories", s = "no-shadow",
-    o = "solo", u = "untouched", m = "no-medicine" }
+    o = "solo", m = "no-medicine" }
 local BOSS_AWARDS = { l = "low-health", v = "revenge", d = "no-supplies", g = "bride-no-grab" }
 local SPEED_CLEAR_MS = 60 * 60 * 1000
 local ASSISTED, NORMAL = 1, 2
@@ -59,6 +60,11 @@ end
 
 function Profile.tier(id)
     for i, tier in ipairs(Profile.tiers) do if tier.id == id then return tier, i end end
+end
+
+function Profile.floorCount(id)
+    local tier = Profile.tier(id)
+    return tier and tier.total or 101
 end
 
 function Profile.checkpoint(base, tier)
@@ -108,15 +114,15 @@ local function appendResult(base, tier, record)
 end
 
 function Profile.logReached(base, tier, floor)
-    assert(type(floor) == "number" and floor % 1 == 0 and floor >= 1 and floor <= 101, "无效的浊梦楼层")
+    assert(type(floor) == "number" and floor % 1 == 0 and floor >= 1 and floor <= Profile.floorCount(tier), "无效的浊梦楼层")
     appendResult(base, tier, ("reach\t%d"):format(floor))
 end
 
-local function enteredFloor(cleared, outcome, flags)
+local function enteredFloor(cleared, outcome, flags, total)
     if outcome == "clear" or outcome == "win" or outcome == "success" then return cleared end
     if outcome == "loss" or outcome == "failure" then
         -- Old loss records only saved the last cleared floor.
-        return math.min(101, cleared + (flags:find(Profile.exactReachFlag, 1, true) and 0 or 1))
+        return math.min(total, cleared + (flags:find(Profile.exactReachFlag, 1, true) and 0 or 1))
     end
     return 0
 end
@@ -125,7 +131,7 @@ function Profile.log(base, tier, cleared, milliseconds, outcome, flags, mainWeap
     flags = (flags or "") .. (timedOut and "t" or "")
     local record = ("%d\t%d\t%s\t%s"):format(cleared, milliseconds, outcome, flags)
     if remaining ~= nil then record = record .. ("\t%d"):format(remaining) end
-    if mainWeapons and outcome == "win" and cleared == 101 and not Profile.tier(tier).assist then
+    if mainWeapons and outcome == "win" and cleared == Profile.floorCount(tier) and not Profile.tier(tier).assist then
         local first, second = mainWeaponId(mainWeapons[1]), mainWeaponId(mainWeapons[2])
         if first ~= "" or second ~= "" then
             -- An older reader ignores this extra line and reads the usual result.
@@ -158,12 +164,13 @@ function Profile.read(base, tier)
         failures = 0, recent = {}, earned = {}, weaponWins = {}, bossLosses = {} }
     local file = io.open(Profile.checkpoint(base, tier) .. ".results", "rb")
     if not file then return out end
+    local total = Profile.floorCount(tier)
     local ranked = not Profile.tier(tier).assist
     local weaponResult, weaponOne, weaponTwo
     local normalFailures = 0
     for line in file:lines() do
         local reached = tonumber(line:match("^reach\t(%d+)$"))
-        if reached and reached >= 1 and reached <= 101 then out.bestReached = math.max(out.bestReached, reached) end
+        if reached and reached >= 1 and reached <= total then out.bestReached = math.max(out.bestReached, reached) end
         local cleared, ms, outcome, flags, remaining = line:match("^(%d+)\t(%d+)\t([a-z]+)\t([a-z]*)\t([%-]?%d+)$")
         if not cleared then cleared, ms, outcome, flags = line:match("^(%d+)\t(%d+)\t([a-z]+)\t([a-z]*)$") end
         if not cleared then
@@ -171,11 +178,11 @@ function Profile.read(base, tier)
             flags = ""
         end
         cleared, ms = tonumber(cleared), tonumber(ms)
-        if cleared and cleared <= 101 and ms and ms <= 9999999999 then
-            out.bestReached = math.max(out.bestReached, enteredFloor(cleared, outcome, flags))
+        if cleared and cleared <= total and ms and ms <= 9999999999 then
+            out.bestReached = math.max(out.bestReached, enteredFloor(cleared, outcome, flags, total))
             local externalAid = flags:find(Profile.externalAidFlag, 1, true) ~= nil
             local credit = externalAid and ASSISTED or NORMAL
-            if ranked and outcome == "win" and cleared == 101 and weaponResult == line then
+            if ranked and outcome == "win" and cleared == total and weaponResult == line then
                 if MAIN_WEAPONS[weaponOne] then creditAward(out.weaponWins, weaponOne, credit) end
                 if MAIN_WEAPONS[weaponTwo] then creditAward(out.weaponWins, weaponTwo, credit) end
             end
@@ -185,9 +192,12 @@ function Profile.read(base, tier)
                 out.bestClear = math.max(out.bestClear, cleared)
                 if not externalAid then out.bestNormalClear = math.max(out.bestNormalClear, cleared) end
                 earnFlags(out.earned, flags, CLEAR_AWARDS, credit)
-                if outcome == "win" and cleared == 101 then
+                if outcome == "win" and cleared == total then
                     out.winCredit = math.max(out.winCredit or 0, credit)
                     earnFlags(out.earned, flags, WIN_AWARDS, credit)
+                    if tier ~= "mingzhu" and flags:find("u", 1, true) then
+                        creditAward(out.earned, "untouched", credit)
+                    end
                     if externalAid then out.earned["visible-hand"] = ASSISTED end
                     if ms <= SPEED_CLEAR_MS then creditAward(out.earned, "speed-clear", credit) end
                 end
@@ -214,7 +224,7 @@ function Profile.read(base, tier)
         elseif ranked and line:sub(1, 5) == "boss\t" then
             local floor, stage, result, flags = line:match("^boss\t(%d+)\t(%d+)\t([a-z]+)\t([a-z]*)$")
             floor, stage = tonumber(floor), tonumber(stage)
-            if floor and floor >= 1 and floor <= 101 and stage >= 1 and stage <= 5 then
+            if floor and floor >= 1 and floor <= total and stage >= 1 and stage <= 5 then
                 if result == "win" or result == "loss" then
                     out.bestReached = math.max(out.bestReached, floor)
                 end
@@ -230,8 +240,8 @@ function Profile.read(base, tier)
                 oldClear, oldTime, oldOutcome = line:match("^%d%d%d%d%-%d%d%-%d%dT%d%d:%d%d:%d%dZ\t(%d+)\t(%d+)\t([a-z]+)$")
             end
             oldClear, oldTime = tonumber(oldClear), tonumber(oldTime)
-            if oldClear and oldClear <= 101 and oldTime <= 9999999999 then
-                out.bestReached = math.max(out.bestReached, enteredFloor(oldClear, oldOutcome, ""))
+            if oldClear and oldClear <= total and oldTime <= 9999999999 then
+                out.bestReached = math.max(out.bestReached, enteredFloor(oldClear, oldOutcome, "", total))
             end
         end
         weaponOne, weaponTwo, weaponResult = line:match("^weapons\t([a-z0-9_%-]*)\t([a-z0-9_%-]*)\t(.+)$")
@@ -240,23 +250,27 @@ function Profile.read(base, tier)
     return out
 end
 
-function Profile.hasBossLoss(base, floor, stage)
+function Profile.hasBossLoss(base, floor, stage, tierId)
     local key = floor .. ":" .. stage
     for _, tier in ipairs(Profile.tiers) do
-        if not tier.assist and Profile.read(base, tier.id).bossLosses[key] then return true end
+        if not tier.assist and ((tier.id == "mingzhu") == (tierId == "mingzhu"))
+            and Profile.read(base, tier.id).bossLosses[key] then return true end
     end
     return false
 end
 
 function Profile.earned(base, includeAssisted)
     local earned, weaponWins = {}, {}
-    local highest, highestNormal = 0, 0
     local zhuoshiUnlocked = Profile.zhuoshiUnlocked(base)
     for i, tier in ipairs(Profile.tiers) do
         if not tier.assist then
             local progress = Profile.read(base, tier.id)
-            highest = math.max(highest, progress.bestClear)
-            highestNormal = math.max(highestNormal, progress.bestNormalClear)
+            for _, item in ipairs(Profile.achievements) do
+                local floor = tier.id == "mingzhu" and item.mingzhuFloor or item.floor
+                if floor and progress.bestClear >= floor then
+                    creditAward(earned, item[1], progress.bestNormalClear >= floor and NORMAL or ASSISTED)
+                end
+            end
             for id, credit in pairs(progress.earned) do creditAward(earned, id, credit) end
             if tier.id == "deep" and zhuoshiUnlocked then
                 earned["unlock-zhuoshi"] = progress.zhuoshiCredit or NORMAL
@@ -264,15 +278,14 @@ function Profile.earned(base, includeAssisted)
             for weapon, credit in pairs(progress.weaponWins) do creditAward(weaponWins, weapon, credit) end
             if progress.winCredit then
                 creditAward(earned, "peak", progress.winCredit)
-                for index = i, #Profile.tiers - 1 do
-                    creditAward(earned, Profile.tiers[index].award, progress.winCredit)
+                creditAward(earned, tier.award, progress.winCredit)
+                if tier.id ~= "mingzhu" then
+                    for index = i + 1, #Profile.tiers do
+                        local lower = Profile.tiers[index]
+                        if lower.award and lower.id ~= "mingzhu" then creditAward(earned, lower.award, progress.winCredit) end
+                    end
                 end
             end
-        end
-    end
-    for _, item in ipairs(Profile.achievements) do
-        if item.floor and highest >= item.floor then
-            earned[item[1]] = highestNormal >= item.floor and NORMAL or ASSISTED
         end
     end
     local allWeaponsCredit = NORMAL
@@ -296,7 +309,14 @@ function Profile.time(milliseconds)
     return ("%d:%02d:%02d"):format(math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
 end
 
-function Profile.rank(cleared)
+function Profile.rank(cleared, tier)
+    if tier == "mingzhu" then
+        if cleared == 30 then return "甲" end
+        if cleared >= 28 then return "乙" end
+        if cleared >= 25 then return "丙" end
+        if cleared >= 12 then return "丁" end
+        return cleared > 0 and "戊" or "—"
+    end
     if cleared == 101 then return "甲" end
     if cleared >= 90 then return "乙" end
     if cleared >= 80 then return "丙" end
@@ -305,12 +325,12 @@ function Profile.rank(cleared)
     return "—"
 end
 
-function Profile.score(record)
+function Profile.score(record, tier)
     return {
         { "总用时", Profile.time(record and record.milliseconds) },
         { "最终剩余时间", record and record.remaining and Timer.format(record.remaining, true) or "—" },
-        { "到达层数", record and tostring(record.outcome == "win" and record.cleared or math.min(101, record.cleared + 1)) or "—" },
-        { "到达评级", record and Profile.rank(record.cleared) or "—" },
+        { "到达层数", record and tostring(record.outcome == "win" and record.cleared or math.min(Profile.floorCount(tier), record.cleared + 1)) or "—" },
+        { "到达评级", record and Profile.rank(record.cleared, tier) or "—" },
     }
 end
 

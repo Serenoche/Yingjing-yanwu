@@ -65,10 +65,15 @@ function Get-PbzMoveRole([string] $Path, [string] $JournalRun) {
         if ($leaf -cmatch '^\.PBZIntegrated-(?:proxy-[a-f0-9]{32}|proxy-backup-\d{8}-\d{6}-[a-f0-9]{8})\.dll$') { return 'proxy-stage' }
     }
     $mapsFolder = Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods'
+    if ($leaf.EndsWith('.yanwu-r8-backup')) {
+        $name = $leaf.Substring(0,$leaf.Length-'.yanwu-r8-backup'.Length)
+        if ($name -cin (@(Get-PbzMingzhuAssetNames) + @(Get-PbzArenaComponentNames | Where-Object { $_ -notmatch '^PBZArena(StatusHud|HudData)' })) -and
+            $full -ieq ((Get-PbzMapTarget $mapsFolder $name) + '.yanwu-r8-backup')) { return 'legacy-park:'+$name }
+    }
     if ($parent -ieq $mapsFolder -and $leaf -cmatch '^\.PBZArenaMap-[a-f0-9]{32}\.tmp$') { return 'map-stage' }
     if ($leaf -cin @(Get-PbzManagedMapNames)) {
         if ($parent -ieq (Join-Path $work 'Maps')) { return 'map-stage:' + $leaf }
-        if ($parent -ieq $mapsFolder) { return 'map:' + $leaf }
+        if ($full -ieq (Get-PbzMapTarget $mapsFolder $leaf)) { return 'map:' + $leaf }
         if ($parent -ieq (Join-Path $JournalRun 'MapsBefore')) { return 'map-backup:' + $leaf }
     }
     foreach ($id in $pbzLoaderBridgeIds) {
@@ -87,6 +92,8 @@ function Assert-PbzJournalMove([string] $From, [string] $To, [string] $JournalRu
                 ($targetRole -ceq $role -and $sourceRole -ceq "$role-stage")) { return }
     }
     if ($sourceRole.StartsWith('map:') -and $targetRole -ceq ('map-backup:' + $sourceRole.Substring(4))) { return }
+    if ($sourceRole.StartsWith('map:') -and $targetRole -ceq ('legacy-park:' + $sourceRole.Substring(4))) { return }
+    if ($targetRole.StartsWith('map:') -and $sourceRole -ceq ('legacy-park:' + $targetRole.Substring(4))) { return }
     if ($sourceRole -ceq 'map-stage' -and $targetRole.StartsWith('map:')) { return }
     if ($targetRole.StartsWith('map:') -and $sourceRole -ceq ('map-stage:' + $targetRole.Substring(4))) { return }
     if ($sourceRole.StartsWith('bridge:') -and $targetRole -ceq ('bridge-backup:' + $sourceRole.Substring(7))) { return }
@@ -118,6 +125,11 @@ function Assert-PbzJournalDirectory([string] $Path) {
         (Join-Path $profile 'ChallengeReports'), (Join-Path $active 'Mods'),
         (Join-Path $installRoot 'ProjectPBZ/Content'), (Join-Path $installRoot 'ProjectPBZ/Content/Paks'),
         (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods'),
+        (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods/PBZArenaCore'),
+        (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods/PBZMingzhu31'),
+        (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods/PBZArenaLimitsR1'),
+        (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods/PBZArenaPalace'),
+        (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods/PBZArenaStatusHud'),
         (Join-Path $installRoot 'ProjectPBZ/PBZModLoader/mods'))
     foreach ($id in $pbzLoaderBridgeIds) { $allowed += Join-Path $installRoot "ProjectPBZ/PBZModLoader/mods/$id" }
     if ([IO.Path]::GetFullPath($Path) -notin @($allowed | ForEach-Object { [IO.Path]::GetFullPath($_) })) {
@@ -325,14 +337,20 @@ function Restore-PbzJournalFile($Step) {
     elseif (Test-Path -LiteralPath $target) { throw 'A file appeared during installer recovery.' }
 }
 
+function Get-PbzComparableJournalAcl([string] $Sddl) {
+    # Windows may mark the DACL as auto-inherited when persisting its first
+    # explicit rule. Keep all ACEs, protection and inheritance requests intact.
+    return $Sddl -creplace '^(D:P?(?:AR)?)AI(?=\(|$)', '$1'
+}
+
 function Undo-PbzTransactionStep($Step) {
     if ($Step.kind -ceq 'acl') {
         Assert-OrdinaryPath $dataRoot
         $sections = [Security.AccessControl.AccessControlSections]::Access
         $acl = [IO.Directory]::GetAccessControl($dataRoot,$sections)
-        $current = $acl.GetSecurityDescriptorSddlForm($sections)
-        if ($current -ceq $Step.before) { return }
-        if ($current -cne $Step.after) {
+        $current = Get-PbzComparableJournalAcl ($acl.GetSecurityDescriptorSddlForm($sections))
+        if ($current -ceq (Get-PbzComparableJournalAcl $Step.before)) { return }
+        if ($current -cne (Get-PbzComparableJournalAcl $Step.after)) {
             Stop-PbzInstall 'RECOVERY_CONFLICT' '演武目录的权限在恢复前已发生变化。请保留备份并导出诊断。' $dataRoot
         }
         $acl.SetSecurityDescriptorSddlForm($Step.before,$sections)

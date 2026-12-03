@@ -38,6 +38,9 @@ end
 
 local function failureMessage(failure, barrier)
     failure = tostring(failure)
+    local componentError = require("ArenaComponents").errorPrefix
+    local componentAt = failure:find(componentError, 1, true)
+    if componentAt then return failure:sub(componentAt) end
     if failure:find("wait for the title save index", 1, true) or failure:find("test save manager is unavailable", 1, true) then
         return "游戏正在读取存档，请稍等几秒再进入影境演武。"
     end
@@ -440,6 +443,7 @@ end
 
 function TitleSession:enter(gameplay, menu, settings)
     if self.phase ~= "title" then return end
+    if self.options.integrated then require("ArenaComponents").requireReady() end
     if not self.options.integrated or self.options.disposable then
         assert(gameplay:DoesSaveGameExist("PBZTestArenaSeal", 0), "isolated title probe seal is absent")
     end
@@ -448,7 +452,18 @@ function TitleSession:enter(gameplay, menu, settings)
         assert(type(settings) == "table" and (settings.mode == "training" or settings.mode == "practice"
             or settings.mode == "challenge" or settings.mode == "bloody-palace"), "invalid MOD mode")
         local palace = settings.mode == "bloody-palace"
-        if palace then
+        if palace and settings.palaceBlueprint then
+            assert(self.options.palacePath, "蓝图入口未就绪")
+            local blueprint = settings.palaceBlueprint
+            local combat = require("DreamBlueprintCombat")
+            local ready, reason = combat.preflight(blueprint, not settings.palaceResume and self.options.palacePath)
+            assert(ready, reason)
+            if settings.palaceResume then
+                settings.palaceCheckpoint = assert(combat.load(self.options.palacePath, blueprint), "没有可继续的蓝图进度")
+            end
+            settings.playerCycle, settings.enemyCycle, settings.difficultyMode = 3, 0, 3
+            settings.skillLevel, settings.sceneId = PlayerProfile.skillCap(3), "xigu"
+        elseif palace then
             assert(self.options.palacePath, "血宫入口未就绪")
             local profile = require("DreamPalaceProfile")
             local tier = assert(profile.tier(settings.palaceTier), "浊梦难度无效")
@@ -458,11 +473,12 @@ function TitleSession:enter(gameplay, menu, settings)
             assert(not (warmup and settings.palaceResume), "热身无法载入挑战存点")
             if warmup then
                 assert(type(warmup) == "number" and warmup % 1 == 0 and warmup >= 1
+                    and warmup <= profile.floorCount(tier.id)
                     and warmup <= profile.read(self.options.palacePath, tier.id).bestReached, "尚未抵达该层")
                 settings.warmupEquipment = rememberedEquipment(self.log, settings.palaceLoadoutPath)
             elseif settings.palaceResume then
                 local path = profile.checkpoint(self.options.palacePath, tier.id)
-                settings.palaceCheckpoint = assert(require("BloodyPalaceProgress").load(path, tier.assist), "没有可载入的浊梦进度")
+                settings.palaceCheckpoint = assert(require("BloodyPalaceProgress").load(path, tier.assist, nil, tier.id), "没有可载入的浊梦进度")
             end
             settings.playerCycle, settings.enemyCycle, settings.difficultyMode = tier.cycle, 0, profile.combatDifficulty
             settings.skillLevel, settings.sceneId = PlayerProfile.skillCap(tier.cycle), "xigu"

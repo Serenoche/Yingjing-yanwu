@@ -43,6 +43,19 @@ local function assignMarkedPoints(candidates, rear, front)
     for slot in pairs(candidates) do ordered[#ordered + 1] = slot end
     if #ordered < #rear + #front then return end
 
+    if #rear == 0 then
+        -- The list starts with the featured melee enemy. Give it the closest
+        -- available mark at the player's current landing point.
+        table.sort(ordered, function(a, b)
+            local da, db = candidates[a].distanceSquared, candidates[b].distanceSquared
+            if da == db then return a < b end
+            return da < db
+        end)
+        local slots = {}
+        for index, member in ipairs(front) do slots[member] = ordered[index] end
+        return slots
+    end
+
     -- The marked points can swap distance order across player landings.
     -- Keep the rows ordered along the opening direction.
     table.sort(ordered, function(a, b)
@@ -66,9 +79,9 @@ function Formation.prepare(challenge, stage, pawn)
         local group = ranged[member.id] and rear or front
         group[#group + 1] = index
     end
-    if #rear == 0 then return end
-
     local placement = challenge.scene.palacePlacement
+    if #rear == 0 and (#front < 2 or not placement
+        or not require("MingzhuConfig").isActive(challenge.palace)) then return end
     local layouts
     if not placement then
         layouts = #front >= 4 and #rear == 1 and REAR_WITH_FOUR_FRONT or REAR_LAYOUTS[#rear]

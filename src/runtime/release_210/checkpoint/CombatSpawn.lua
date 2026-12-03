@@ -5,6 +5,16 @@ local STORY_FLOW_CLASS = "/Script/ProjectPBZ.PBZFlowComponent"
 local PENDING = 0x08023600
 
 local BOMB_MESHES = { M087 = "BombMan", M088 = "BombMan_Bing", M089 = "BombMan_Du" }
+local MOB_ASSETS = "/PBZCombatAsset/ActorData/Mobs/"
+-- Only audited subtitle listeners. The boss's original attacks supply their gameplay tags.
+local BOSS_DIALOGUE = {
+    BP_Monster_LeiDang = "047_LeiDang/Ability/Abilities/GA_LeiDang_Subtitles",
+    BP_Monster_LeiDang_P2 = "050_LeiDang_P2/Ability/Abilities/GA_LeiDang_P2_Subtitles",
+    BP_Monster_ChangHong_Spear = "049_ChangHong/Passive/GA_ChangHong_Subtitles",
+    BP_Monster_ChangHong_P2 = "053_ChangHong_P2/Passive/GA_ChangHong_P2_Subtitles",
+    BP_Monster_HookMan = "048_HookMan/Abilities/GA_HookMan_Subtitles",
+    BP_Monster_HookMan_P2 = "051_HookMan_P2/Ability/GA_HookMan_P2_Subtitles",
+}
 
 local function valid(object)
     local kind = type(object)
@@ -63,6 +73,45 @@ function CombatSpawn.class(path)
     class = StaticFindObject(path)
     if not valid(class) then LoadAsset(path:gsub("_C$", "")) end
     return required(path)
+end
+
+function CombatSpawn.enableBossDialogue(actor, bossId)
+    local asset = BOSS_DIALOGUE[bossId]
+    if not asset then return end
+    local granted, asc
+    local ok, result = pcall(function()
+        assert(valid(actor) and not actor:IsActorBeingDestroyed()
+            and actor:GetClass():GetFName():ToString() == bossId .. "_C", "首领类不匹配")
+        asc = actor.AbilitySystemComponent
+        assert(valid(asc), "能力组件未就绪")
+        local class = CombatSpawn.class(MOB_ASSETS .. asset .. "." .. asset:match("[^/]+$") .. "_C")
+        local utils = required("/Script/SGameUtils.Default__AbilityUtils")
+        local library = required("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
+        local handle = utils:FindAbilityByClass(asc, class)
+        local id = handle and handle.Handle
+        assert(type(id) == "number" and id % 1 == 0, "原版台词技能查询失败")
+        if id < 0 then
+            handle = asc:K2_GiveAbility(class, 1, -1)
+            id = handle and handle.Handle
+            assert(type(id) == "number" and id >= 0 and id % 1 == 0, "原版台词技能添加失败")
+            granted = { Handle = id }
+        end
+        -- Copy the handle before another reflected call can reuse its storage.
+        local spec = { Handle = id }
+        local ability = library:GetGameplayAbilityFromSpecHandle(asc, spec, {})
+        if valid(ability) and library:IsGameplayAbilityActive(ability) then
+            return granted and "原版台词技能已挂载" or "原版台词技能已在运行"
+        end
+        assert(asc:TryActivateAbility(spec, false) == true, "原版台词技能激活失败")
+        ability = library:GetGameplayAbilityFromSpecHandle(asc, spec, {})
+        assert(valid(ability) and library:IsGameplayAbilityActive(ability), "原版台词技能未进入运行状态")
+        return granted and "原版台词技能已挂载" or "原版台词技能已激活"
+    end)
+    if not ok and granted and valid(asc) then
+        local cleared, reason = pcall(function() asc:ClearAbility(granted) end)
+        if not cleared then result = tostring(result) .. " / " .. tostring(reason) end
+    end
+    print(("[PBZBossDialogue] %s %s\n"):format(bossId, ok and result or "跳过：" .. tostring(result)))
 end
 
 function CombatSpawn.clearStoryFlow(actor)

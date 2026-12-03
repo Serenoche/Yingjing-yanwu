@@ -274,6 +274,11 @@ local function createAnchors(self, gameplay, system, scene)
         self.safeReturn = self.xigu.phaseDestination(self.pawn, system, scene)
         if not self.safeReturn then return false, "等待左殇互动的玩家回位点" end
     end
+    self.anchorRotation = rotation
+    return true
+end
+
+local function watchZuoShangGrab(self)
     local grabName = "GA_ZuoShang_CA_GEx_01"
     local grab = ZUO .. "Ability/Abilities/" .. grabName .. "." .. grabName .. "_C"
     local class, reason = SpawnClass.resolve(grab)
@@ -288,33 +293,38 @@ local function createAnchors(self, gameplay, system, scene)
         elseif not same(actor, self.boss) then return end
         local warp = actor:GetComponentByClass(required("/Script/MotionWarping.MotionWarpingComponent"))
         if valid(warp) then
-            warp:AddOrUpdateWarpTargetFromLocationAndRotation(FName("LandingPoint"), self.landing, rotation)
+            warp:AddOrUpdateWarpTargetFromLocationAndRotation(FName("LandingPoint"), self.landing, self.anchorRotation)
         end
     end)
     log(("ZuoShang native snap, landing and domain anchors ready; center=%.1f,%.1f; scene=%s; reused=%d")
-        :format(self.center.X, self.center.Y, scene.id, #self.borrowed))
+        :format(self.center.X, self.center.Y, self.scene.id, #self.borrowed))
     return true
 end
 
-local function watchLeiDangRefill(self)
+local function watchLeiDangRefill(self, waveOwner)
     local class, reason = SpawnClass.resolve(LEI_CLEAR .. ".GA_LeiDang_CA_C")
     if not valid(class) then return false, reason end
     -- The original phase-death ability sends a map-clear event to the player.
     -- Pair its callbacks with the player's already-supported HP notification.
     -- This avoids changing arguments on the Blueprint VM's static native call.
-    self:hook(PLAYER_HEALTH, function(context, newValue, oldValue)
-        if not same(context:get(), self.pawn) then return end
-        local after, before = newValue:get(), oldValue:get()
-        local attributes = self.pawn.AttributeSetBase
-        if type(before) == "number" and type(after) == "number" and before > 0 and after > before + .01
-            and math.abs(after - attributes.Health_Max.CurrentValue) <= .01 then
-            self.stockRefill = { before = before, after = after, at = self.gameplay:GetTimeSeconds(self.pawn) }
-        end
-    end)
+    -- One player refill can coincide with several phase signals in a blueprint.
+    -- Consume that HP change once, whichever of this wave's bosses caused it.
+    local owner = waveOwner or self
+    if owner == self then
+        self:hook(PLAYER_HEALTH, function(context, newValue, oldValue)
+            if not same(context:get(), self.pawn) then return end
+            local after, before = newValue:get(), oldValue:get()
+            local attributes = self.pawn.AttributeSetBase
+            if type(before) == "number" and type(after) == "number" and before > 0 and after > before + .01
+                and math.abs(after - attributes.Health_Max.CurrentValue) <= .01 then
+                self.stockRefill = { before = before, after = after, at = self.gameplay:GetTimeSeconds(self.pawn) }
+            end
+        end)
+    end
     for _, callback in ipairs({ "Added_CC586AF9455AC2B7E2364DB3FB9328BF", "K2_OnEndAbility" }) do
         self:hook(LEI_CLEAR .. ".GA_LeiDang_CA_C:" .. callback, function(context)
             if same(context:get():GetAvatarActorFromActorInfo(), self.boss) then
-                self.phaseSignalAt = self.gameplay:GetTimeSeconds(self.pawn)
+                owner.phaseSignalAt = self.gameplay:GetTimeSeconds(self.pawn)
             end
         end)
     end
@@ -387,10 +397,11 @@ function Session:deathEffectFinished(now, clearedAt)
     return false
 end
 
-function Mechanics.new(pawn, gameplay, system, scene, stage, hasNextStage, ordinary)
+function Mechanics.new(pawn, gameplay, system, scene, stage, hasNextStage, ordinary, sameWaveSetup)
     if stage.regularMobs then return end
     local id = stage.members[1].id
-    local needsBounds, zuoShang = LEASH[id], id == ZUO_SHANG
+    local needsBounds = LEASH[id] or (stage.mingzhu and id == "BP_Monster_YuCong")
+    local zuoShang = id == ZUO_SHANG
     if ordinary then
         for _, member in ipairs(stage.members) do
             needsBounds = needsBounds or LEASH[member.id]
@@ -409,18 +420,28 @@ function Mechanics.new(pawn, gameplay, system, scene, stage, hasNextStage, ordin
         scene = scene, system = system, authoredAnchors = authoredAnchors,
         externalRecovery = ordinary and scene.bossRecovery, yuBi = not ordinary and id == YUBI }, Session)
     local ok, ready, reason = pcall(function()
-        if self.externalRecovery then return createAnchors(self, gameplay, system, scene) end
-        local bounds, why = self:prepareArenaBounds(system, scene)
-        if not bounds then return false, why end
+        if not self.externalRecovery then
+            local bounds, why = self:prepareArenaBounds(system, scene)
+            if not bounds then return false, why end
+        end
         if self.yuBi then
             local ready, reason = ArenaBossMechanics.prepareYuBiMarker(pawn, gameplay, world, self.center, self.actors)
-            if ready then log("YuBi floor=60 phase snap point prepared") end
+            if ready then log("YuBi phase snap point prepared") end
             return ready, reason
         end
         if leiDang then
-            return watchLeiDangRefill(self)
+            return watchLeiDangRefill(self, sameWaveSetup)
         elseif zuoShang then
-            return createAnchors(self, gameplay, system, scene)
+            if sameWaveSetup then
+                -- The stock ability resolves the first marker of each class in
+                -- the world. One wave owns one layout, but each boss owns its grab.
+                self.landing, self.safeReturn = sameWaveSetup.landing, sameWaveSetup.safeReturn
+                self.anchorRotation = sameWaveSetup.anchorRotation
+            else
+                local ready, reason = createAnchors(self, gameplay, system, scene)
+                if not ready then return false, reason end
+            end
+            return watchZuoShangGrab(self)
         end
         return true
     end)
@@ -503,7 +524,7 @@ function Session:recoverYuBi(boss, now)
     ground = ground or self:recoveryGround(self.center, boss)
     if not ground then return end
     local destination = { X = ground.X, Y = ground.Y, Z = ground.Z + halfHeight + 6 }
-    if recover(self, boss, at, destination, "YuBi floor=60 reason=" .. reason) then
+    if recover(self, boss, at, destination, "YuBi reason=" .. reason) then
         self.yuBiReturnReason, self.yuBiOutsideSince = nil, nil
         self.nextYuBiReturn = now + 1
     end

@@ -4,7 +4,7 @@ local Flow, Picker = {}, {}
 Flow.__index, Picker.__index = Flow, Picker
 
 local DEFAULT_MUSIC = { id = "default", name = "默认" }
-local SECTIONS = { character = true, target = true, scene = true, music = true }
+local SECTIONS = { character = true, target = true, scene = true, music = true, limits = true }
 local TRAINING_PAGE_SIZE = 10
 
 function Picker:current()
@@ -99,6 +99,7 @@ end
 
 function Flow:open(section)
     assert(self.page == "overview" and SECTIONS[section], "无效的演武参数页")
+    if section == "limits" then assert(require("ArenaLimits").allowed(self.model.settings.mode)) end
     self.draft, self.page = self.model:fork(), section
     if section == "target" then
         if self.draft.settings.mode == "training" then
@@ -109,6 +110,8 @@ function Flow:open(section)
             self:showTargets()
             self.focus = self:targetField()
         end
+    elseif section == "limits" then
+        self.focus = "limit-noRegen"
     elseif section == "character" then
         self.focus = "parameter-1"
     else

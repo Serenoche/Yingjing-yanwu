@@ -1,8 +1,22 @@
 # 影境演武 · Yingjing Yanwu
 
-《影之刃零》的非官方演武 MOD。从游戏主菜单进入测试场、练习、挑战和 101 层浊梦。提供对决、连战、群战，以及轮回、难度、技能和配装设置。
+《影之刃零》的非官方演武 MOD。从游戏主菜单进入测试场、练习、挑战、101 层浊梦和玩家自定义的浊梦蓝图。提供对决、连战、群战，以及轮回、难度、技能和配装设置。
 
-An unofficial Phantom Blade Zero arena mod with testing, practice, boss challenges, and the 101-floor Dream Palace. The repository contains the mod source and interoperability configuration.
+An unofficial Phantom Blade Zero arena mod with testing, practice, boss challenges, the 101-floor Dream Palace, and shareable player-built Dream Palace challenges.
+
+## 2.2.0 更新
+
+[下载 2.2.0 正式安装包与更新说明](https://github.com/Serenoche/Yingjing-yanwu/releases/tag/v2.2.0)
+
+- 浊梦新增独立职阶「冥主」。玩家以三轮回角色挑战 30 层，削气修行按四轮回结算。每 5 层存点换装，每 10 层补给。第 25 层挑战强化魔渊，第 30 层以左殇二连战收尾。
+- 冥主群战强化多人接战，按出场敌人选择头目原曲或随机战斗曲。浊梦各职阶的单层热身取消倒计时。
+- 冥使、人使、鬼差、浊使取消同波敌人的出手名额和轮候间隔，正式挑战和单层热身都适用。
+- 在「影境演武 → 浊梦 → 造梦」设置总层数、每层波次、敌人组合与数量、首领 AI 压力、脱压回气和楼层限时。选中数字行后直接用键盘输入，Enter 保存，Esc 取消。
+- 在游戏里生成分享种子，或粘贴其他玩家的种子，预览后挑战。蓝图按规则单独保存续挑战进度。下载源码后，双击打开[离线蓝图编辑器](tools/dream_blueprint.html)也能编排挑战并生成兼容种子。
+- 同步 2.1.5 开发修复。「少主的决意」第三轮和「少主护卫」里的铁鬼、玉妖各自接战。修正黑魔伤觉醒期间施放影之武装意外缩短持续时间、雷当一阶段重复释放转阶段炮，以及部分首领在演武中缺少原版台词的问题。
+- 修复戏梦山庄玉鼎刷点前的原版 AI 隐形墙阻挡首领的问题，离开该演武场时恢复墙体。
+
+[对比 2.1.4 的完整更新清单](docs/RELEASE_NOTES_2.2.0.md)
 
 ## 2.1.4 更新
 
@@ -60,7 +74,7 @@ An unofficial Phantom Blade Zero arena mod with testing, practice, boss challeng
 
 ## 获取与构建
 
-这是 **2.1.4 源码仓库**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
+这是 **2.2.0 正式版源码仓库**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
 
 浊梦结算配乐调用玩家本机的《赤黑诀别》。新增素材优先调用游戏原版资源或使用自制素材，见 [发行素材约定](docs/SOURCE_SCOPE.md#发行素材)。
 

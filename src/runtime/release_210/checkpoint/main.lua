@@ -116,7 +116,6 @@ local sealedServicesStarted=false
 local pendingServiceCleanup,nextServiceCleanup={},0
 local lastStatusHudError,statusHudFailedWorld
 local statusHudActive
-local Frost = require("FrostEvent")
 local bossEntry, trainingPreload
 
 local function log(message)
@@ -190,11 +189,23 @@ local function privateServicesGate(pawn)
     return text(scope.gameplay:GetCurrentLevelName(pawn,true))==scope.map
         and text(pawn:GetClass():GetFName())==ADULT_CLASS
 end
-local function closeStatusHud(reason)
+local function closeStatusHud()
     statusHudActive = nil
-    Frost.close(reason)
     local hud=package.loaded.StatusBuildupHud
-    if type(hud)=="table" and type(hud.close)=="function" then pcall(hud.close) end
+    if hud then
+        local ok, why = pcall(hud.close)
+        if not ok then
+            log("[PBZStatusHud] 退场清理将重试 " .. tostring(why))
+            if hud.needsCleanupRetry() and not hud.cleanupQueued then
+                hud.cleanupQueued = true
+                pendingServiceCleanup[#pendingServiceCleanup+1] = {close=function()
+                    if hud.needsCleanupRetry() then hud.close() end
+                    hud.cleanupQueued = nil
+                    return true
+                end}
+            end
+        end
+    end
     statusHudFailedWorld=nil
 end
 local function closeArenaServices()
@@ -456,7 +467,7 @@ local function prepareSession(system)
     end
     if installedConfig then
         local defaultTarget = fullMenu and selectedEntry and selectedEntry.id or nil
-        log("版本 2.1.4；平台=" .. (installedConfig.platform or "steam")
+        log("版本 2.2.0；平台=" .. (installedConfig.platform or "steam")
             .. "; 地图=单存点套用轮回; 测试场=" .. #require("ArenaMenuCatalog").sceneChoices("training")
             .. "图自选杂兵; 主轮询=100ms; 双钺脱战保留煞气")
         local palacePath, palaceLoadoutPath = require("BloodyPalaceProgress").paths(profile, loadoutMemoryPath)
@@ -468,7 +479,10 @@ local function prepareSession(system)
             onBeforeRestore=function()
                 servicesAllowed,expectedServiceSlot=false,nil
                 closeArenaServices()
-                if challenge then challenge:closeMusic() end
+                if challenge then
+                    require("ArenaLimits").close(challenge)
+                    challenge:closeMusic()
+                end
                 if challenge and challenge.palace then
                     local run = challenge
                     challenge = nil
@@ -502,16 +516,18 @@ local function prepareSession(system)
                 end
                 trainingSkillMemory = settings.mode == "training" and skillMemory or nil
                 if settings.mode == "challenge" or settings.mode == "practice" or palace then
-                    local entry = palace and require("BloodyPalaceProgress").floor(1)
+                    local blueprint = palace and settings.palaceBlueprint
+                    local entry = blueprint and require("DreamBlueprintCombat").entry(blueprint, settings.palaceCheckpoint and settings.palaceCheckpoint.cleared + 1 or 1)
+                        or palace and require("BloodyPalaceProgress").floor(1, settings.palaceTier)
                         or assert(require("EncounterCatalog").resolve(settings.bossId))
                     local memoryPath, beforeLoad = loadoutMemoryPath, checkpointArenaServices
-                    if settings.palacePractice then memoryPath, beforeLoad = nil, nil end
+                    if settings.palacePractice or blueprint then memoryPath, beforeLoad = nil, nil end
                     challenge = require("Challenge").new(entry,
                         enemyCycle, profile, settings.playerCycle, settings.skillLevel,
                         { resetSlot = slot, cyclePrefix = installedConfig.cyclePrefix,
                             mode = settings.mode, difficultyMode = settings.difficultyMode or 3,
                             customPressure = settings.customPressure, customPlayer = settings.customPlayer,
-                            customProfiles = settings.customProfiles,
+                            customProfiles = settings.customProfiles, arenaLimits = settings.arenaLimits,
                             sceneId = trainingSceneId, sceneChoice = settings.sceneChoice, musicId = settings.musicId,
                             loadoutMemoryPath=memoryPath,onBeforeLoad=beforeLoad,
                             skillMemory = skillMemory, onBellSave = rememberBellLoadout,
@@ -523,8 +539,9 @@ local function prepareSession(system)
                             end })
                     if palace then
                         local dream = require("DreamPalaceProfile")
-                        local runPath = dream.checkpoint(palacePath, settings.palaceTier)
-                        if not settings.palacePractice and not dream.tier(settings.palaceTier).assist then
+                        local runPath = blueprint and require("DreamBlueprintCombat").runPath(palacePath, blueprint)
+                            or dream.checkpoint(palacePath, settings.palaceTier)
+                        if not blueprint and not settings.palacePractice and not dream.tier(settings.palaceTier).assist then
                             require("DreamPalaceAchievementToast").watch(palacePath, dream.earned)
                         end
                         local privateLoadout = not settings.palacePractice and not settings.palaceResume and settings.palaceLoadoutPath or nil
@@ -532,14 +549,14 @@ local function prepareSession(system)
                             function() return titleSession and titleSession:allowArena() end,
                             function(menu) pendingServiceCleanup[#pendingServiceCleanup+1] = menu end,
                             privateLoadout, privateServicesGate,
-                            { base = palacePath, tier = settings.palaceTier, practice = settings.palacePractice,
+                            { base = palacePath, tier = settings.palaceTier, practice = settings.palacePractice, blueprint = blueprint,
                                 resume = settings.palaceResume, checkpoint = settings.palaceCheckpoint,
                                 warmupEquipment = settings.warmupEquipment, projectedLoadout = titleSession.barrier.projectedLoadout,
                                 returnToArenaMenu = function()
                                     if titleSession then titleSession:requestArenaMenu() end
                                 end })
                         log(("浊梦档位=%s; playerCycle=%d; difficulty=%d; warmup=%s; resume=%s")
-                            :format(settings.palaceTier, settings.playerCycle, settings.difficultyMode,
+                            :format(blueprint and "造梦" or settings.palaceTier, settings.playerCycle, settings.difficultyMode,
                                 tostring(settings.palacePractice or "-"), tostring(settings.palaceResume == true)))
                     end
                 else
@@ -1443,15 +1460,16 @@ local function updateStatusHud(gameplay,pawn,now)
     else
         for _,target in ipairs(targets) do actors[#actors+1]=target.actor end
     end
-    if #actors==0 then closeStatusHud();return end
+    if #actors==0 then
+        if statusHudActive or statusHudFailedWorld then closeStatusHud() end
+        return
+    end
     if statusHudFailedWorld~=nil and statusHudFailedWorld==worldAddress then return end
     statusHudActive = true
     local ok,failure=pcall(function()
         local lookup = perfSceneId == "xigu" and XiguArena.findStatusObjects or nil
-        local frost = not (challenge and challenge.palace) and Frost or nil
         local stage = challenge and challenge.stageIndex
-        if frost then frost.sync(gameplay, pawn, actors, stage, playerController:GetWorld()) end
-        require("StatusBuildupHud").update(playerController, actors, gameplay:GetRealTimeSeconds(pawn), lookup, stage, frost)
+        require("StatusBuildupHud").update(playerController, actors, gameplay:GetRealTimeSeconds(pawn), lookup, stage)
     end)
     if not ok then
         closeStatusHud();statusHudFailedWorld=worldAddress
@@ -1482,6 +1500,7 @@ local function service()
         if pendingSettlement then
             stopArenaKeys()
             closeCombatHud("settlement")
+            if statusHudActive then closeStatusHud() end
             local settlement, controller = pendingSettlement, UE.GetPlayerController()
             if not valid(controller) then return end
             local served, reason = pcall(function()
@@ -1533,6 +1552,7 @@ local function service()
     if palace and palace.state == "result" and not palace.ending and valid(playerController) then
         syncArenaKeys(false)
         closeCombatHud("settlement")
+        if statusHudActive then closeStatusHud() end
         local run = challenge
         local served, reason = pcall(function()
             local gameplay = requiredObject("/Script/Engine.Default__GameplayStatics")

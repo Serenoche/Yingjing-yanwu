@@ -3,8 +3,8 @@ local Art = require("ArtAssets")
 local Portraits = require("DreamPalaceWarmupPortraits")
 local Warmup = {}
 
-function Warmup.members(floor)
-    local entry = Progress.floor(floor)
+function Warmup.members(floor, tierId)
+    local entry = Progress.floor(floor, tierId)
     local full, portraits = {}, {}
     for _, stage in ipairs(entry.stages) do
         for _, unit in ipairs(stage.members) do
@@ -50,8 +50,8 @@ local function drawGroup(screen, layer, items, top, width, height, full)
     end
 end
 
-function Warmup.draw(screen, page, floor)
-    local full, portraits = Warmup.members(floor)
+function Warmup.draw(screen, page, floor, tierId)
+    local full, portraits = Warmup.members(floor, tierId)
     local layer = screen:make("CanvasPanel")
     layer:SetVisibility(3)
     local width, height = 1140, 762

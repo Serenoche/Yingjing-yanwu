@@ -1,12 +1,10 @@
 local Balance = {}
 local EARLY_MOB_CYCLES = { health = 1, attack = 1, shachi = 1, allowZeroShachiMax = true }
-local PLAYER_SHACHI_CYCLE = { nightmare = 3, sunk = 4, deep = 5, entry = 5 }
+local PLAYER_SHACHI_CYCLE = { mingzhu = 4, nightmare = 3, sunk = 4, deep = 5, entry = 5 }
 local TALENT_CURVE = "/PBZCombatAsset/Prototypes/GameplayEffects/Talent/CurveTable/CT_Talent_IncreaseAttack.CT_Talent_IncreaseAttack"
 local CURVE_LIBRARY = "/Script/Engine.Default__DataTableFunctionLibrary"
 local ABILITY_LIBRARY = "/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary"
 local ATTACK_TALENT = "GE_Talent_IncreaseAttack_C"
-local BREAK = "CharacterState.Stand.Break"
-local DEAD = "CharacterState.Dead"
 local EPSILON = .01
 
 local RECOVERY_START_FLOOR, RECOVERY_PEAK_FLOOR = 41, 90
@@ -119,49 +117,20 @@ function Balance.setPlayerShachi(pawn, tier, talentLevel, model)
 end
 
 function Balance.recoveryTargets(stage, actors, floor, tier)
-    local rules = RECOVERY[tier]
+    local rules = RECOVERY[tier == "mingzhu" and "nightmare" or tier]
     if not rules or floor < RECOVERY_START_FLOOR then return end
     local progress = math.min(1, (floor - RECOVERY_START_FLOOR) / (RECOVERY_PEAK_FLOOR - RECOVERY_START_FLOOR))
     local multiplier = .5 + .5 * progress
     local namedElites = require("DreamPalacePressurePolicy").namedElites
     local targets
     for index, member in ipairs(stage.members) do
-        local rule = namedElites[member.id] and rules.namedElite or not stage.regularMobs and rules.boss
+        local rule = namedElites[member.id] and rules.namedElite or not member.regularMob and not stage.regularMobs and rules.boss
         if rule then
             targets = targets or {}
-            targets[#targets + 1] = { actor = actors[index], rate = rule.rate * multiplier, delay = rule.delay,
-                breakTag = { TagName = FName(BREAK) }, deadTag = { TagName = FName(DEAD) } }
+            targets[#targets + 1] = { actor = actors[index], rate = rule.rate * multiplier, delay = rule.delay }
         end
     end
     return targets
-end
-
-function Balance.recoverShachi(targets, now)
-    for _, target in ipairs(targets) do
-        local actor = target.actor
-        if not now or not valid(actor) or actor:IsActorBeingDestroyed() then
-            target.lastAt = nil
-        else
-            local attributes, asc = actor.AttributeSetBase, actor.AbilitySystemComponent
-            if valid(attributes) and valid(asc) then
-                local current = attributes.Shachi.CurrentValue
-                local maximum = attributes.Shachi_Max.CurrentValue
-                local active = current > EPSILON and current <= maximum and attributes.Health.CurrentValue > 0
-                    and asc:GetGameplayTagCount(target.breakTag) == 0 and asc:GetGameplayTagCount(target.deadTag) == 0
-                if not active or target.blocked or not target.lastAt or current < target.lastShachi - EPSILON then
-                    target.resumeAt = now + target.delay
-                else
-                    local elapsed = now - math.max(target.lastAt, target.resumeAt)
-                    local recovery = math.min(maximum - current, maximum * target.rate * elapsed)
-                    if recovery > 0 then
-                        require("PracticeMode").setAttributeValue(actor, "Shachi", attributes.Shachi.BaseValue + recovery)
-                        current = attributes.Shachi.CurrentValue
-                    end
-                end
-                target.lastAt, target.lastShachi, target.blocked = now, current, not active
-            end
-        end
-    end
 end
 
 return Balance

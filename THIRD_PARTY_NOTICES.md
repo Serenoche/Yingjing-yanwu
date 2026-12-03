@@ -33,6 +33,13 @@ The root MIT license covers the original selection, configuration and
 implementation work only. It does not assert copyright in game symbols,
 artwork or trademarks, or authorize use beyond the rights a user already has.
 
+## MIE MobAI
+
+The Mingzhu encounter adapter uses the MIE MobAI catalog and attack-slot
+runtime as separately supplied local build inputs. Their original terms
+apply. Source and fingerprints for the adapter are included here. See
+[local build inputs](docs/LOCAL_INPUTS.md) for the three required files.
+
 ## Unreal Engine and UE4SS
 
 The MOD integrates with the game's Unreal runtime through UE4SS interfaces.

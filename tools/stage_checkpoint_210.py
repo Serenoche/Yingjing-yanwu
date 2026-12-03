@@ -1,4 +1,4 @@
-"""Stage the 2.1.x native checkpoint runtime and presets."""
+"""Stage the native checkpoint runtime and presets for the selected release."""
 
 from hashlib import sha256
 import json
@@ -20,6 +20,22 @@ PLAYABLE_SLOTS = 52
 RUNTIME_DIR = "NativeEnemyRuntime"
 SCRIPTS_DIR = Path("ue4ss/Mods/PBZTestArena/Scripts")
 ASCII_JUNCTION_MODULE = "PBZRuntimePath.lua"
+CURRENT_CHECKPOINT_EXTRAS = ("HeiMoShangAwakening.lua", "LeiDangPhaseCannon.lua")
+BLUEPRINT_MODULES = ("DreamBlueprintModel.lua", "DreamBlueprintStore.lua",
+                     "DreamBlueprintCombat.lua", "DreamBlueprintUI.lua")
+ARENA_COMPONENT_MODULES = ("ArenaComponents.lua", "ArenaLimits.lua", "ArenaLimitActions.lua",
+                          "ArenaLimitConduct.lua", "ArenaLimitEffects.lua", "ArenaNoHit.lua",
+                          "ArenaStatusSpecial.lua", "StatusBuildupHud.lua", "DreamPalaceRecovery.lua", "ArenaPakIntegrity.lua")
+ATTACK_PERMISSION = "DreamPalaceAttackPermission.lua"
+MINGZHU_MODULES = tuple(f"Mingzhu{name}.lua" for name in (
+    "AggressionParameters", "AggressionPolicy", "AggressionWave", "BattleMusic", "CombatWave",
+    "Config", "Encounters", "JingYe", "MieSlots", "MoYuan", "Rest", "RestState", "Roster",
+))
+MINGZHU_AI_INPUTS = {
+    "catalog.lua": ("MingzhuMobCatalog.lua", "6b43a4f5b2d96e94e9bed8e9c81273d616eeb478f6a77eaf4b7c0789bfd36ffc"),
+    "attack_runtime.lua": ("MingzhuAttackRuntime.lua", "a6abf8774b980b4cfbcf1580653a299ac4b71f10bba7ae0f2470eb74770135c3"),
+    "attack_slots.lua": ("attack_slots.lua", "8df455273fdd8f5fd7f987814930a41c95d64a6451285b0380109cb0003db018"),
+}
 ITEM_MODULES = ("ArenaItems.lua", "ArenaItemActors.lua")
 PALACE_MODULES = ("DreamPalacePlacement.lua",)
 ARENA_MODULES = ("ArenaTerrain.lua", "ArenaBossMechanics.lua")
@@ -84,13 +100,13 @@ def write_files(directory, files):
         destination.write_bytes(content)
 
 
-def installer_check(*, include_ascii_junction=True):
+def installer_check(*, include_ascii_junction=True, extra_modules=()):
     template = (ROOT / "src/installer/CheckpointPayload.ps1").read_text(encoding="utf-8-sig")
     required = "'PBZSaveBarrier.dll','StockArenaPresets.json')"
     if template.count(required) != 1:
         raise ValueError("Checkpoint installer template changed")
     extra = ("StockBellArena.lua", "ShengQuXinChiScene.lua", "ShengQuXinChiArena.lua", "HuaShanSquad.lua", "GauntletTravel.lua",
-             "TieYuCombo.lua",
+             "TieYuCombo.lua", *extra_modules,
              *ITEM_MODULES, *PALACE_MODULES, *ARENA_MODULES, *EQUIPMENT_MODULES, *TRAINING_DUMMY_MODULES,
              *XIGU_MODULES, *FOREST_MODULES,
              *LUJIACUN_MODULES, *PANGZHEN_MODULES, *MEIGUHU_MODULES, *XIMENG_MODULES, *DUANHUN_MODULES,
@@ -103,6 +119,12 @@ def installer_check(*, include_ascii_junction=True):
     return template.replace(required, required[:-1] + ",\n        " + names + ")").encode("utf-8-sig")
 
 
+def checkpoint_extras(version):
+    if version.startswith("2.2."):
+        return CURRENT_CHECKPOINT_EXTRAS + BLUEPRINT_MODULES + MINGZHU_MODULES + (ATTACK_PERMISSION,) + ARENA_COMPONENT_MODULES
+    return CURRENT_CHECKPOINT_EXTRAS
+
+
 def load_runtime_sources():
     """Read the current release profile and verify every listed Lua source."""
     profile = json.loads(PROFILE.read_bytes())
@@ -112,16 +134,17 @@ def load_runtime_sources():
     native_scene_modules = (XIGU_MODULES + FOREST_MODULES + LUJIACUN_MODULES
                             + PANGZHEN_MODULES + MEIGUHU_MODULES + XIMENG_MODULES + DUANHUN_MODULES
                             + ZHENGDAODAYING_MODULES + JIALONGSHAN_MODULES)
-    if (profile["schemaVersion"] != 2 or not re.fullmatch(r"2\.1\.[0-9]+", profile["version"])
+    if (profile["schemaVersion"] != 2 or not re.fullmatch(r"2\.[12]\.[0-9]+", profile["version"])
             or manifest["schemaVersion"] != 1
             or manifest.keys() != {"schemaVersion", "flows", "menuBackgrounds"}
             or manifest["flows"].keys() != {"checkpoint"}
             or profile["runtimeModules"] != {"checkpoint": len(checkpoint)}
-            or not {"HuaShanSquad.lua", "GauntletTravel.lua", "TieYuCombo.lua", ASCII_JUNCTION_MODULE} <= checkpoint.keys()
+            or not {"HuaShanSquad.lua", "GauntletTravel.lua", "TieYuCombo.lua", ASCII_JUNCTION_MODULE,
+                    *checkpoint_extras(profile["version"])} <= checkpoint.keys()
             or not set(native_scene_modules + MENU_MODULES + PLAYER_MODULES + ITEM_MODULES + PALACE_MODULES
                        + ARENA_MODULES + EQUIPMENT_MODULES + TRAINING_DUMMY_MODULES) <= checkpoint.keys()
             or background_hashes.keys() != set(MENU_BACKGROUNDS)):
-        raise ValueError("Invalid 2.1.x runtime source profile")
+        raise ValueError("Invalid checkpoint runtime source profile")
 
     return profile, manifest, read_sources(checkpoint)
 
@@ -180,7 +203,10 @@ def stage(base_presets, output, *, base_release=None, menu_backgrounds=None):
     playable = len(bundle["maps"])
     if playable != PLAYABLE_SLOTS:
         raise ValueError(f"Expected {PLAYABLE_SLOTS} native checkpoint presets, got {playable}")
-    installer = installer_check()
+    extras = checkpoint_extras(profile["version"])
+    if profile["version"].startswith("2.2."):
+        extras += tuple(name for name, _ in MINGZHU_AI_INPUTS.values())
+    installer = installer_check(extra_modules=extras)
     presets = (json.dumps(bundle, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
     if output.exists():
         raise FileExistsError(f"Checkpoint staging directory already exists: {output}")

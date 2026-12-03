@@ -154,6 +154,7 @@ end }
 package.loaded.AsyncClassLoad = { request = function() end }
 package.loaded.CombatSpawn = {
     clearStoryFlow = require("CombatSpawn").clearStoryFlow,
+    enableBossDialogue = function() end,
     finish = function(_, _, value, transform) value.position = transform.position; return value, 25 end,
     challengeAI = function() end,
 }

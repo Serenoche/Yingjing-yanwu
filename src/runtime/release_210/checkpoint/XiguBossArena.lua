@@ -16,6 +16,7 @@ local SUBSYSTEM = "/Script/Engine.Default__SubsystemBlueprintLibrary"
 local GAME_SYSTEM = "/Script/ProjectPBZ.PBZGameSystem"
 local SCALE = { X = 1, Y = 1, Z = 1 }
 local PENDING = 0x08023600
+local YUDING_AI_WALL = "BP_AIWall_C_UAID_BCFCE704F7254EEC02_1711908456"
 
 local function valid(value)
     return value and type(value.IsValid) == "function" and value:IsValid()
@@ -318,6 +319,39 @@ local function keepEntryOpen(tx, scene, now)
     end
 end
 
+local function disableYuDingAIWall(tx)
+    local saved = tx.aiWall
+    if not saved or not live(saved.actor, tx.world) then
+        tx.aiWall = nil
+        for _, value in ipairs(FindAllOf("BP_AIWall_C") or {}) do
+            local wall = unwrap(value)
+            if wall and text(wall:GetFName()) == YUDING_AI_WALL and live(wall, tx.world) then
+                saved = { actor = wall, collision = wall:GetActorEnableCollision(),
+                    navBlock = wall.bEnforceNavWalkingBlock }
+                tx.aiWall = saved
+                break
+            end
+        end
+        if not tx.aiWall then return end
+    end
+
+    local wall = saved.actor
+    if wall.bEnforceNavWalkingBlock then wall.bEnforceNavWalkingBlock = false end
+    if wall:GetActorEnableCollision() then wall:SetActorEnableCollision(false) end
+    if not saved.reported and wall.bEnforceNavWalkingBlock == false and not wall:GetActorEnableCollision() then
+        saved.reported = true
+        log(("AI_WALL disabled=%s previous_collision=%s previous_nav_block=%s")
+            :format(YUDING_AI_WALL, tostring(saved.collision), tostring(saved.navBlock)))
+    end
+end
+
+local function restoreAIWall(tx)
+    local saved = tx.aiWall
+    if not saved or not live(saved.actor, tx.world) then return end
+    if type(saved.navBlock) == "boolean" then saved.actor.bEnforceNavWalkingBlock = saved.navBlock end
+    saved.actor:SetActorEnableCollision(saved.collision)
+end
+
 local function updatePlayer(tx, pawn, controller, scene)
     local attributes = pawn.AttributeSetBase
     if not valid(attributes) or attributes.Health.CurrentValue <= 0 then return false end
@@ -467,6 +501,12 @@ function Arena.update(gameplay, system, pawn, controller, world, now, scene, all
             openedDoors = {} }
     end
     local tx = session
+    if scene.id == "ximeng_yuding" and now >= (tx.nextAIWallProbe or 0) then
+        tx.nextAIWallProbe = now + 0.25
+        local ok, why = pcall(disableYuDingAIWall, tx)
+        if not ok and tx.aiWallError ~= why then log("AI_WALL error=" .. tostring(why)) end
+        tx.aiWallError = not ok and why or nil
+    end
     if scene.retiredBellId then Events.updateRetiredBell(gameplay, pawn, world, now) end
     if scene.blockedPortal then Events.updateBlockedPortal(world, pawn, now) end
     local isolated, reason = Events.flushArenaPawns(world, pawn)
@@ -552,6 +592,7 @@ function Arena.reset()
     local tx = session
     session = nil
     if not tx then return end
+    pcall(restoreAIWall, tx)
     if tx.doors then pcall(setDoors, tx, false) end
     RoadFog.reset(tx)
     WellFloor.reset(tx)

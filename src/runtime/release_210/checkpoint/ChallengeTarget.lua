@@ -40,6 +40,7 @@ function Target.form(state, baseline, previous)
         difficultyMode = Difficulty.valid(state.difficultyMode) and state.difficultyMode or Difficulty.customBase,
         mode = mode, sceneId = sceneId, sceneChoice = sceneChoice,
         musicId = Music.normalize(state.musicId), customPlayer = customPlayer,
+        arenaLimits = require("ArenaLimits").copy(state.arenaLimits, mode),
         customProfiles = PlayerCustom.copyProfiles(state.customProfiles) }
     local model = setmetatable({ settings = settings }, Model)
     local playerRow = { label = "档位", value = function() return PlayerCustom.label(settings) end,
@@ -213,6 +214,7 @@ end
 function Model:getSettings()
     local settings = self.settings
     return { bossId = settings.bossId, encounterId = settings.encounterId, category = settings.category,
+        arenaLimits = require("ArenaLimits").copy(settings.arenaLimits, settings.mode),
         trainingMobId = settings.trainingMobId,
         playerCycle = settings.playerCycle, enemyCycle = settings.enemyCycle, skillLevel = settings.skillLevel,
         difficultyMode = settings.difficultyMode, customPressure = Difficulty.copyPressure(settings.customPressure),
