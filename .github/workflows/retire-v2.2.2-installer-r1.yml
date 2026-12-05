@@ -1,0 +1,32 @@
+name: Retire the superseded 2.2.2 installer
+
+on:
+  push:
+    branches:
+      - release/publish-v2.2.2
+    paths:
+      - .github/workflows/retire-v2.2.2-installer-r1.yml
+      - tools/retire_installer_v2_2_2_r1.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yingjing-yanwu-publish-v2.2.2
+  cancel-in-progress: false
+
+jobs:
+  retire:
+    if: github.repository == 'Serenoche/Yingjing-yanwu' && github.ref == 'refs/heads/release/publish-v2.2.2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify R2 and retire the two superseded release assets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/retire_installer_v2_2_2_r1.py
