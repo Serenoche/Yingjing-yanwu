@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "repository": "Serenoche/Yingjing-yanwu",
+  "tag": "v2.2.2",
+  "sourceCommit": "01b66efdeb2e05aa3d4116fbfe0ff082b0b64e4b",
+  "assets": [
+    {
+      "name": "yingjing-yanwu-v2.2.2-windows-x64.zip",
+      "contentType": "application/zip",
+      "bytes": 38822655,
+      "sha256": "dc39d6f6625d2d1a604acecba94e30e6f91c96b941a4132b8bee59a0d644cfd9",
+      "chunks": [
+        {
+          "gitBlobSha1": "d738421e2897012e60a8b7fd7ab7a3b204f9bdbb",
+          "bytes": 2214000,
+          "sha256": "c149d5b151c29580529c850e70cc4a9cf6ed405f2761a1b9dec23e3bef647df2"
+        },
+        {
+          "gitBlobSha1": "61801bb7d01c84898ddfe1e3fc34c6451f3ed974",
+          "bytes": 2214000,
+          "sha256": "cbe64ede71e7d624834f77f88b195345d71b841f6efd556899f1f9a308e9d2df"
+        },
+        {
+          "gitBlobSha1": "bcfc3825c0990f76f226cf1f8ce809cbf77de672",
+          "bytes": 2214000,
+          "sha256": "290e2dd0a5ebc874a21156e19fba5f1eb3edc2e42640b4c2a882dea98405854a"
+        },
+        {
+          "gitBlobSha1": "7bc7949460f85efe5d8963f81e5620380a7b0f11",
+          "bytes": 2214000,
+          "sha256": "a7ffa9039ca0f181599aa0fa16a3b5e5e6beb3cadcb3527260b5f644b3ee15e7"
+        },
+        {
+          "gitBlobSha1": "5eaeb03ba407230233adaa1d35424587361eac90",
+          "bytes": 2214000,
+          "sha256": "996a9d1773b3f13ec1e17bb775e530f757e56b5ab1f354cab61285c1344ae3bd"
+        },
+        {
+          "gitBlobSha1": "32fff7a471542de94cbcb08caab6306387bb7732",
+          "bytes": 2214000,
+          "sha256": "7cd616263fc970669da5d8ada7f70cb3627d41fcc6bbad180708cbba1a1469c6"
+        },
+        {
+          "gitBlobSha1": "c6da53f11ba0b4cc70191b4df78033a80cdc594d",
+          "bytes": 2214000,
+          "sha256": "b9fd4f24bb00757cb2b0df10e4166fbbf76405dc42bb594c55266ff8cc80eeb6"
+        },
+        {
+          "gitBlobSha1": "cc781d9b32a38fdef02bcc9774d73ad5cd7845b2",
+          "bytes": 2214000,
+          "sha256": "1581759344ffe26ab5827c9027cbb1718b074bb6add50df01244aee109739232"
+        },
+        {
+          "gitBlobSha1": "3e43038390bde7496d7d5181a28b9e12915af6b3",
+          "bytes": 2214000,
+          "sha256": "01436bfe8c11e625a1dcbb8e4941942bcfe51bf759a5183c4d17fa86ccd14cff"
+        },
+        {
+          "gitBlobSha1": "286276f5233cca2ff5b9a823e5ec5a88aa961a80",
+          "bytes": 2214000,
+          "sha256": "f041f5edf98c20a57868791e39ebdac3866af088cc38f3cef6dc8def78469d81"
+        },
+        {
+          "gitBlobSha1": "57947e4bc90f4063225342afeb258ec1247d7d0a",
+          "bytes": 2214000,
+          "sha256": "b7c36b0d9de284853010848e7f206e0363898690a00176ffc2b85e7abb8c5cc3"
+        },
+        {
+          "gitBlobSha1": "7b2bb3e94024b0d0d8440f5e9a7eda3d5e651746",
+          "bytes": 2214000,
+          "sha256": "0abb29907d83cf60e22ad88b867ed464e5df66674112712d05466c94e86db2e6"
+        },
+        {
+          "gitBlobSha1": "a7cb52d458cb5e1e308d209303e1dac3731bdc27",
+          "bytes": 2214000,
+          "sha256": "998378ea8b820f47be518599bf7f4d38e13e48786ab61ce8c30dbd9c24c684ed"
+        },
+        {
+          "gitBlobSha1": "dc66b2a2ab5cb6bac35408d3a663027bd13d0d0b",
+          "bytes": 2214000,
+          "sha256": "b00fd7502fc021766d77fda7a8534c6928e4a4ee086d35c4b041ba1dd0bbceec"
+        },
+        {
+          "gitBlobSha1": "e0ce002279b4e82b3219f104688f3c2ef6b4d51f",
+          "bytes": 2214000,
+          "sha256": "c2ef1fd58131512eece4f2e2cc277914254ec24d494f3dbd5e8427b7709f9a69"
+        },
+        {
+          "gitBlobSha1": "af0ba5619e533f1b3c46aa309aa189f5398fb796",
+          "bytes": 2214000,
+          "sha256": "d1c113eded26fc0137da2f9856ccd2f170a7ff733158b5dd63802792bbbb2c01"
+        },
+        {
+          "gitBlobSha1": "db6d0fbe907166e2662a0b262a1e11054e88277f",
+          "bytes": 2214000,
+          "sha256": "d6117f2e6e91b623c08c1a66e8dd58f6c34adeb19384199efb284ce2f8c2abb8"
+        },
+        {
+          "gitBlobSha1": "a2d55d0e24ac54822562e989e573c1af56459e1b",
+          "bytes": 1184655,
+          "sha256": "bc6e1348d47cce2926266b9e32a70a13836fd4581a4e7a23a9592b40ccab9551"
+        }
+      ]
+    },
+    {
+      "name": "ReleaseNotes-v2.2.2.md",
+      "contentType": "text/markdown",
+      "bytes": 1863,
+      "sha256": "06149fc9d9126839eb9bc82ea05180aec9fbff244a65cf4f3996c9a001d8ece3",
+      "localPath": "docs/releases/v2.2.2.md"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "contentType": "text/plain",
+      "bytes": 193,
+      "sha256": "41c9e0e5bab8b821a7f169bce22ecadad6868c2423e25b2248f5f65af110bab1",
+      "localPath": "docs/releases/v2.2.2-SHA256SUMS.txt"
+    }
+  ]
+}
