@@ -26,6 +26,7 @@ BLUEPRINT_MODULES = ("DreamBlueprintModel.lua", "DreamBlueprintStore.lua",
 ARENA_COMPONENT_MODULES = ("ArenaComponents.lua", "ArenaLimits.lua", "ArenaLimitActions.lua",
                           "ArenaLimitConduct.lua", "ArenaLimitEffects.lua", "ArenaNoHit.lua",
                           "ArenaStatusSpecial.lua", "StatusBuildupHud.lua", "DreamPalaceRecovery.lua", "ArenaPakIntegrity.lua")
+LOCALE_MODULES = ("ArenaLocale.lua", "ArenaLocaleEnglish.lua")
 ATTACK_PERMISSION = "DreamPalaceAttackPermission.lua"
 MINGZHU_MODULES = tuple(f"Mingzhu{name}.lua" for name in (
     "AggressionParameters", "AggressionPolicy", "AggressionWave", "BattleMusic", "CombatWave",
@@ -121,7 +122,8 @@ def installer_check(*, include_ascii_junction=True, extra_modules=()):
 
 def checkpoint_extras(version):
     if version.startswith("2.2."):
-        return CURRENT_CHECKPOINT_EXTRAS + BLUEPRINT_MODULES + MINGZHU_MODULES + (ATTACK_PERMISSION,) + ARENA_COMPONENT_MODULES
+        return (CURRENT_CHECKPOINT_EXTRAS + BLUEPRINT_MODULES + MINGZHU_MODULES
+                + (ATTACK_PERMISSION,) + ARENA_COMPONENT_MODULES + LOCALE_MODULES)
     return CURRENT_CHECKPOINT_EXTRAS
 
 

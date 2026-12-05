@@ -127,28 +127,48 @@ function Formation.reject(challenge, stage, slot)
     retry.slots[slot] = true
 end
 
-function Formation.recoveryPoints(challenge, memberIndex)
-    local retry = challenge.retryingPalaceOpening
-    local placement = challenge.scene.palacePlacement
-    if not retry or not retry.members[memberIndex] or not placement then return end
+local function distanceSquared(a, b)
+    return (a.X - b.X)^2 + (a.Y - b.Y)^2
+end
 
-    -- Keep the other enemies' authored slots clear while moving a failed member.
-    local reserves, separation = {}, placement.spawnSeparation
-    for _, point in ipairs(challenge.scene.spawnPoints) do
-        local clear = true
-        for _, mark in ipairs(placement.mobs) do
-            if (point.X - mark.X)^2 + (point.Y - mark.Y)^2 < separation^2 then
-                clear = false
-                break
-            end
-        end
-        if clear then reserves[#reserves + 1] = point end
+local function nearAny(point, points, limit)
+    for _, other in ipairs(points) do
+        if distanceSquared(point, other) < limit then return true end
     end
-    local ordered = {}
-    local start = retry.attempt - 1 + (retry.spawnFailures or 0)
-    for offset = 0, #reserves - 1 do
-        ordered[#ordered + 1] = reserves[(start + offset) % #reserves + 1]
+    return false
+end
+
+function Formation.recoveryPoints(scene, retry, memberIndex, markedPoints, separation)
+    if not retry or not retry.points then return end
+
+    local previous = retry.points[memberIndex]
+    local failed = retry.members[memberIndex]
+    local rejected = retry.rejectedPoints[memberIndex] or {}
+    local reserved = {}
+    for slot, point in pairs(retry.points) do
+        if slot ~= memberIndex and not retry.members[slot] then reserved[#reserved + 1] = point end
     end
+
+    local ordered, seen, open, nearReserved, lastResort = {}, {}, {}, {}, {}
+    if previous and not failed then
+        ordered[1], seen[1] = previous, previous
+    end
+    local function add(point)
+        if nearAny(point, seen, 1) then return end
+        seen[#seen + 1] = point
+        local group = nearAny(point, rejected, 1) and lastResort
+            or nearAny(point, reserved, separation^2) and nearReserved or open
+        group[#group + 1] = point
+    end
+    for _, point in ipairs(markedPoints) do add(point) end
+    for _, point in ipairs(scene.spawnPoints) do add(point) end
+    if previous then add(previous) end
+
+    -- Retry other free points first if the player or another spawn blocks the last plan.
+    local start = failed and (retry.spawnFailures or 0) or 0
+    for offset = 0, #open - 1 do ordered[#ordered + 1] = open[(start + offset) % #open + 1] end
+    for _, point in ipairs(nearReserved) do ordered[#ordered + 1] = point end
+    for _, point in ipairs(lastResort) do ordered[#ordered + 1] = point end
     return ordered
 end
 

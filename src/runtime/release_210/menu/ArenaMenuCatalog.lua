@@ -3,6 +3,7 @@ local Music = require("BattleMusic")
 local MusicData = require("BattleMusicData")
 local Scenes = require("ArenaScenes")
 local Data = require("ArenaMenuData")
+local Locale = require("ArenaLocale")
 local Menu = {}
 
 local BELL_ART = "/Game/PBZContent/UI/InGame/SaveLoad/BellTexture/"
@@ -101,7 +102,7 @@ end
 
 function Menu.sceneLabel(settings)
     local name = sceneOption(Scenes.get(settings.sceneId, settings.mode)).name
-    return settings.sceneChoice == "default" and ("默认（" .. name .. "）") or name
+    return settings.sceneChoice == "default" and Locale.format("默认（%s）", Locale.text(name)) or name
 end
 
 function Menu.defaultSceneOption(settings)

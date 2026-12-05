@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local StageScreen = require("StageScreen")
 local Timer = require("DreamPalaceTimer")
 local Progress = require("BloodyPalaceProgress")
@@ -58,7 +59,7 @@ local function text(parent, x, y, anchor, fontName, size, color, value)
     widget:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 })
     widget:SetShadowOffset({ X = 1, Y = 2 })
     widget:SetShadowColorAndOpacity(color == ink and { R = 1, G = .95, B = .82, A = .32 } or shadow)
-    if value then widget:SetText(FText(value)) end
+    if value then widget:SetText(Locale.ftext(value)) end
     place(parent, widget, x, y, nil, nil, anchor, .5)
     return widget
 end
@@ -120,25 +121,27 @@ function Hud.mountFloorResult(canvas, withConfirm)
 end
 
 function Hud.setFloorResult(view, result)
-    view.title:SetText(FText("通关" .. (result.blueprint and ("第 %d 层"):format(result.floor) or Timer.floorLabel(Progress.sourceFloor(result.floor)))))
+    local floor = result.blueprint and Locale.format("第 %d 层", result.floor)
+        or Timer.floorLabel(Progress.sourceFloor(result.floor))
+    view.title:SetText(FText(Locale.format("通关%s", floor)))
     if result.warmup then
-        view.rewardLabel:SetText(FText("热身限时"))
-        view.reward:SetText(FText("不限时"))
-        view.spent:SetText(FText(Timer.format(result.spent, true)))
-        view.totalLabel:SetText(FText(""))
-        view.total:SetText(FText(""))
+        view.rewardLabel:SetText(Locale.ftext("热身限时"))
+        view.reward:SetText(Locale.ftext("不限时"))
+        view.spent:SetText(Locale.ftext(Timer.format(result.spent, true)))
+        view.totalLabel:SetText(Locale.ftext(""))
+        view.total:SetText(Locale.ftext(""))
         return
     end
-    view.rewardLabel:SetText(FText(result.blueprint and "本层限时" or "本层奖励时间"))
-    view.totalLabel:SetText(FText(result.blueprint and "累计用时" or "本层时间"))
+    view.rewardLabel:SetText(Locale.ftext(result.blueprint and "本层限时" or "本层奖励时间"))
+    view.totalLabel:SetText(Locale.ftext(result.blueprint and "累计用时" or "本层时间"))
     if result.blueprint then
-        view.reward:SetText(FText(result.limit == 0 and "不限时" or Timer.format(math.ceil(result.limit * 1000), true)))
-        view.spent:SetText(FText(Timer.format(result.spent, true)))
-        view.total:SetText(FText(Timer.format(result.totalSpent, true)))
+        view.reward:SetText(Locale.ftext(result.limit == 0 and "不限时" or Timer.format(math.ceil(result.limit * 1000), true)))
+        view.spent:SetText(Locale.ftext(Timer.format(result.spent, true)))
+        view.total:SetText(Locale.ftext(Timer.format(result.totalSpent, true)))
     else
-        view.reward:SetText(FText(Timer.format(result.reward, false)))
-        view.spent:SetText(FText(Timer.format(result.spent, false)))
-        view.total:SetText(FText(Timer.format(result.reward - result.spent, false, true)))
+        view.reward:SetText(Locale.ftext(Timer.format(result.reward, false)))
+        view.spent:SetText(Locale.ftext(Timer.format(result.spent, false)))
+        view.total:SetText(Locale.ftext(Timer.format(result.reward - result.spent, false, true)))
     end
 end
 
@@ -195,12 +198,13 @@ end
 
 local function refresh(view, snapshot, now)
     if view.lastFloor ~= snapshot.floor then
-        view.floor:SetText(FText((snapshot.blueprint and ("第 %d 层"):format(snapshot.floor) or Timer.floorLabel(Progress.sourceFloor(snapshot.floor)))))
+        view.floor:SetText(FText(snapshot.blueprint and Locale.format("第 %d 层", snapshot.floor)
+            or Timer.floorLabel(Progress.sourceFloor(snapshot.floor))))
         view.lastFloor = snapshot.floor
     end
     local remaining = snapshot.unlimited and "∞" or Timer.format(snapshot.remaining, true)
     if view.clockText ~= remaining then
-        view.clock:SetText(FText(remaining))
+        view.clock:SetText(Locale.ftext(remaining))
         view.clockText = remaining
     end
     local overtime = snapshot.remaining < 0
@@ -211,7 +215,7 @@ local function refresh(view, snapshot, now)
     if view.lastOpeningNotice ~= snapshot.openingNotice then
         if snapshot.openingNotice then
             view.openingNotice = view.openingNotice or text(view.canvas, 960, 138, .5, "heading", 30, paper)
-            view.openingNotice:SetText(FText(snapshot.openingNotice))
+            view.openingNotice:SetText(Locale.ftext(snapshot.openingNotice))
         end
         if view.openingNotice then
             view.openingNotice:SetVisibility(snapshot.openingNotice and visible or collapsed)
@@ -236,9 +240,9 @@ local function refresh(view, snapshot, now)
     end
     if group then
         if view.lastReward ~= reward then
-            group.amount:SetText(FText((Timer.format(reward.amount, true, true):gsub("^%+00:", "+"))))
+            group.amount:SetText(Locale.ftext((Timer.format(reward.amount, true, true):gsub("^%+00:", "+"))))
             local label = Timer.rewardLabels[reward.kind]
-            if label then group.caption:SetText(FText(label)) end
+            if label then group.caption:SetText(Locale.ftext(label)) end
             group.caption:SetVisibility(label and visible or collapsed)
             group.captionBackground:SetVisibility(label and visible or collapsed)
         end

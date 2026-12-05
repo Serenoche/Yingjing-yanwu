@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Art = require("ArtAssets")
 local Assets = require("CombatSpawn")
 local Panel = {}
@@ -39,7 +40,7 @@ local function setVisibility(widget, visibility)
 end
 
 local function formatName(row, track)
-    local name = FText(track.name)
+    local name = Locale.ftext(track.name)
     for _, field in ipairs({ "MusicName", "MusicName_1", "MusicName_Copy" }) do
         local label = row[field]
         if valid(label) then
@@ -250,7 +251,7 @@ function Panel:refresh(track, preview, elapsed)
     local player = self.player
     if self.track ~= track.id then
         self.track = track.id
-        self.title:SetPBZFormatText(FText(track.name))
+        self.title:SetPBZFormatText(Locale.ftext(track.name))
         local cover = track.image and Art.texture(self.screen.modal, track.image)
         if valid(cover) then self.cover:SetBrushFromTexture(cover, false) end
         setVisibility(self.cover, valid(cover) and 3 or 2)
@@ -273,8 +274,8 @@ function Panel:refresh(track, preview, elapsed)
             local fill = player.ProgressFill:GetDynamicMaterial()
             if valid(fill) then fill:SetScalarParameterValue(FName("BarRatio"), fraction) end
         end
-        if valid(player.TimeCurrent) then player.TimeCurrent:SetText(FText(timeLabel(seconds))) end
-        if valid(player.TimeTotal) then player.TimeTotal:SetText(FText(timeLabel(total))) end
+        if valid(player.TimeCurrent) then player.TimeCurrent:SetText(Locale.ftext(timeLabel(seconds))) end
+        if valid(player.TimeTotal) then player.TimeTotal:SetText(Locale.ftext(timeLabel(total))) end
     end
 end
 

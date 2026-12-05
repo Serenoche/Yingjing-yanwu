@@ -1,7 +1,8 @@
 ﻿param(
     [ValidateSet('Install','Uninstall','Repair','Recover')][string] $Mode = 'Install',
     [string] $GameExe = '', [Alias('SteamAccount','EpicAccount')][string] $AccountId = '',
-    [string] $UserSid = '', [switch] $RunAction, [string] $ExpectedGameExe = '', [switch] $KeepExistingLoader
+    [string] $UserSid = '', [switch] $RunAction, [string] $ExpectedGameExe = '', [switch] $KeepExistingLoader,
+    [ValidateSet('Default','Keep','Bundled')][string] $LoaderChoice = 'Default', [string] $ExpectedLoader = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,10 +31,12 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $nl = [Environment]::NewLine
 
-function Invoke-Installer([string] $Action, [string] $Exe, [string] $Account, [string] $CheckedExe = '', [bool] $ReuseLoader = $false) {
+function Invoke-Installer([string] $Action, [string] $Exe, [string] $Account, [string] $CheckedExe = '',
+        [string] $Choice = 'Default', [string] $CheckedLoader = '') {
     $arguments = @{GameExe=$Exe; AccountId=$Account; UserSid=$UserSid}
     if ($CheckedExe) { $arguments.ExpectedGameExe = $CheckedExe }
-    if ($ReuseLoader) { $arguments.KeepExistingLoader = $true }
+    if ($Choice -ne 'Default') { $arguments.LoaderChoice = $Choice }
+    if ($CheckedLoader) { $arguments.ExpectedLoader = $CheckedLoader }
     $arguments[$Action] = $true
     try {
         $result = & $installer @arguments
@@ -71,11 +74,13 @@ function Show-PbzInstallResult([string] $Action) {
     [void][Windows.Forms.MessageBox]::Show($message,'影境演武',0,64)
 }
 
-function Start-PbzElevated([string] $Action, [string] $Exe, [string] $Account, [string] $CheckedExe = '', [bool] $ReuseLoader = $false) {
+function Start-PbzElevated([string] $Action, [string] $Exe, [string] $Account, [string] $CheckedExe = '',
+        [string] $Choice = 'Default', [string] $CheckedLoader = '') {
     $args = @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',$PSCommandPath,
         '-RunAction','-Mode',$Action,'-GameExe',$Exe,'-AccountId',$Account,'-UserSid',$UserSid)
     if ($CheckedExe) { $args += @('-ExpectedGameExe',$CheckedExe) }
-    if ($ReuseLoader) { $args += '-KeepExistingLoader' }
+    if ($Choice -ne 'Default') { $args += @('-LoaderChoice',$Choice) }
+    if ($CheckedLoader) { $args += @('-ExpectedLoader',$CheckedLoader) }
     $quoted = foreach ($argument in $args) {
         if ($argument -match '["\x00-\x1f]' -or $argument.EndsWith('\')) { throw '安装参数包含无效字符。' }
         '"' + $argument + '"'
@@ -85,7 +90,8 @@ function Start-PbzElevated([string] $Action, [string] $Exe, [string] $Account, [
 
 if ($RunAction) {
     try {
-        Invoke-Installer $Mode $GameExe $AccountId $ExpectedGameExe ([bool]$KeepExistingLoader) | Out-Null
+        if ($KeepExistingLoader) { $LoaderChoice = 'Keep' }
+        Invoke-Installer $Mode $GameExe $AccountId $ExpectedGameExe $LoaderChoice $ExpectedLoader | Out-Null
         Show-PbzInstallResult $Mode
     } catch {
         $issue = $script:pbzLastInstallerIssue
@@ -103,7 +109,7 @@ if ($RunAction) {
 [Windows.Forms.Application]::EnableVisualStyles()
 $form = New-Object Windows.Forms.Form
 $form.Text = '影境演武 · 安装与修复'
-$form.ClientSize = New-Object Drawing.Size(814,411)
+$form.ClientSize = New-Object Drawing.Size(814,483)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -125,9 +131,18 @@ $accounts.Size = New-Object Drawing.Size(765,30)
 $accounts.DropDownStyle = 'DropDownList'
 $accounts.DisplayMember = 'Label'
 $status = New-Object Windows.Forms.Label
-$status.Location = New-Object Drawing.Point(24,184)
+$status.Location = New-Object Drawing.Point(24,251)
 $status.Size = New-Object Drawing.Size(765,115)
-$form.Controls.AddRange(@($label,$games,$accountLabel,$accounts,$status))
+$loaderLabel = New-Object Windows.Forms.Label
+$loaderLabel.Text = 'UE4SS（检查后选择）'
+$loaderLabel.Location = New-Object Drawing.Point(24,174)
+$loaderLabel.Size = New-Object Drawing.Size(765,25)
+$loaderOptions = New-Object Windows.Forms.ComboBox
+$loaderOptions.Location = New-Object Drawing.Point(24,203)
+$loaderOptions.Size = New-Object Drawing.Size(765,30)
+$loaderOptions.DropDownStyle = 'DropDownList'
+$loaderOptions.DisplayMember = 'Label'
+$form.Controls.AddRange(@($label,$games,$accountLabel,$accounts,$loaderLabel,$loaderOptions,$status))
 
 function New-PbzButton([string] $Label, [int] $X, [int] $Y, [int] $Width, [int] $Height) {
     $button = New-Object Windows.Forms.Button
@@ -138,10 +153,10 @@ function New-PbzButton([string] $Label, [int] $X, [int] $Y, [int] $Width, [int] 
     return $button
 }
 $browse = New-PbzButton '选择目录…' 672 48 117 28
-$checkButton = New-PbzButton '检查安装' 24 320 155 42
-$installButton = New-PbzButton '安装 / 更新' 190 320 190 42
-$uninstallButton = New-PbzButton '卸载（保留进度）' 391 320 219 42
-$diagnosticsButton = New-PbzButton '导出诊断' 621 320 168 42
+$checkButton = New-PbzButton '检查安装' 24 393 155 42
+$installButton = New-PbzButton '安装 / 更新' 190 393 190 42
+$uninstallButton = New-PbzButton '卸载（保留进度）' 391 393 219 42
+$diagnosticsButton = New-PbzButton '导出诊断' 621 393 168 42
 
 function Set-PbzPlan($Plan) {
     $script:pbzPlan = $Plan
@@ -150,10 +165,27 @@ function Set-PbzPlan($Plan) {
     $diagnosticsButton.Enabled = [bool]$games.SelectedItem
     $installButton.Enabled = $hasAccount -and [bool]$Plan
     $uninstallButton.Enabled = $hasAccount -and $Plan.action -ne 'Recover'
+    $loaderOptions.Items.Clear()
+    $loaderOptions.Enabled = $false
+    $loaderLabel.Text = 'UE4SS（检查后选择）'
+    if ($Plan.loader) {
+        $loaderLabel.Text = '现有 UE4SS  ' + $(if ($Plan.loader.present) { $Plan.loader.version } else { '未检测到' })
+        if ($Plan.action -eq 'Install') {
+            if ($Plan.loader.keep) {
+                [void]$loaderOptions.Items.Add([pscustomobject]@{ Choice='Keep'; Label='保留现有 UE4SS（仅安装演武）' })
+            }
+            if ($Plan.loader.bundled) {
+                [void]$loaderOptions.Items.Add([pscustomobject]@{ Choice='Bundled'; Label=('使用随包 UE4SS ' + $Plan.loader.bundledVersion) })
+            }
+            $loaderOptions.Enabled = $loaderOptions.Items.Count -gt 1
+            if ($loaderOptions.Items.Count) { $loaderOptions.SelectedIndex = 0 }
+            else { $installButton.Enabled = $false }
+        }
+    }
     $installButton.Text = switch ($Plan.action) {
         'Repair' { '修复安装' }
         'Recover' { '恢复上次操作' }
-        default { if ($Plan.reuseLoader) { '仅覆盖演武 MOD' } else { '安装 / 更新' } }
+        default { '安装 / 更新' }
     }
     $uninstallButton.Text = if ($Plan.state -eq 'runtime_missing') { '清理残留（保留进度）' } else { '卸载（保留进度）' }
 }
@@ -228,9 +260,11 @@ $checkButton.add_Click({
     $status.Text = '正在检查安装包、游戏版本和安装登记…'
     $form.Refresh()
     try {
-        $plan = Invoke-Installer 'Preflight' ([string]$games.SelectedItem) ([string]$accounts.SelectedItem.Account)
+        $plan = Invoke-Installer 'Preflight' ([string]$games.SelectedItem) ([string]$accounts.SelectedItem.Account) '' 'Detect'
         Set-PbzPlan $plan
         $status.Text = $plan.message
+        if ($plan.loader.keepIssue) { $status.Text += $nl + $plan.loader.keepIssue }
+        if ($plan.loader.bundledIssue) { $status.Text += $nl + $plan.loader.bundledIssue }
     } catch {
         $status.Text = Format-PbzIssue $script:pbzLastInstallerIssue
     }
@@ -241,12 +275,21 @@ $perform = {
     if (!$games.SelectedItem -or !$accounts.SelectedItem -or !$Action) { return }
     $exe = [string]$games.SelectedItem
     $account = [string]$accounts.SelectedItem.Account
+    $planAfter = $script:pbzPlan
+    $choice = 'Default'; $checkedLoader = ''
+    if ($Action -eq 'Install' -and $planAfter.loader) {
+        if (!$loaderOptions.SelectedItem) { return }
+        $choice = $loaderOptions.SelectedItem.Choice
+        $checkedLoader = $planAfter.loader.hash
+        if ($choice -eq 'Bundled' -and $planAfter.loader.present -and
+                [Windows.Forms.MessageBox]::Show('将使用随包 UE4SS。安装器会备份旧前置文件及配置，保留其他 MOD 和存档。继续安装？',
+                    '影境演武 · 更换 UE4SS',4,48) -ne 'Yes') { return }
+    }
     $installButton.Enabled=$false; $uninstallButton.Enabled=$false
     $status.Text = '正在备份、校验并处理文件，请稍候…'
     $form.Refresh()
-    $planAfter = $script:pbzPlan
     try {
-        Invoke-Installer $Action $exe $account $planAfter.gameExe ([bool]$planAfter.reuseLoader) | Out-Null
+        Invoke-Installer $Action $exe $account $planAfter.gameExe $choice $checkedLoader | Out-Null
         Show-PbzInstallResult $Action
         $status.Text = '操作完成。数据与备份可在游戏的 ProjectPBZ/Saved/PBZTestArena 下查看。'
         $planAfter = $null
@@ -260,7 +303,7 @@ $perform = {
         if ($issue.code -eq 'ACCESS_DENIED' -and !$isAdmin -and ($issue.rollback -ne 'needs_recovery' -or $Action -eq 'Recover')) {
             if ([Windows.Forms.MessageBox]::Show($status.Text + $nl + $nl + '使用管理员权限重试同一操作？',
                     '影境演武 · 写入权限不足',4,48) -eq 'Yes') {
-                try { Start-PbzElevated $Action $exe $account $planAfter.gameExe ([bool]$planAfter.reuseLoader); $form.Close() }
+                try { Start-PbzElevated $Action $exe $account $planAfter.gameExe $choice $checkedLoader; $form.Close() }
                 catch { $status.Text = '管理员权限申请未通过。可重新点击操作并同意授权，或将游戏移到可写的游戏库后重试。' }
             }
         } else {

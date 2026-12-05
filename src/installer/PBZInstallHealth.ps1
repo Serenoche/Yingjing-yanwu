@@ -278,7 +278,8 @@ function New-PbzPreflight([string] $State, [string] $Action, [string] $Message) 
         $Message = '将使用英文联接运行演武。请保持联接指向当前游戏。' + $Message
     }
     return [pscustomobject]@{ state=$State; action=$Action; message=$Message; asciiJunction=[bool]$asciiJunction;
-        platform=$layout.Store; gameExe=$game; gameSha256=$actualGameHash; flow=$checkpointFlow; reuseLoader=[bool]$shared }
+        platform=$layout.Store; gameExe=$game; gameSha256=$actualGameHash; flow=$checkpointFlow; reuseLoader=[bool]$shared;
+        loader=$loaderChoiceInfo }
 }
 
 function Assert-PbzOtherTransactions {
@@ -340,5 +341,18 @@ function Test-PbzPreflightAccess([bool] $Shared, $Maps, $Bridges) {
         $issue = Get-PbzInstallError $_
         if ($issue.code -ne 'ACCESS_DENIED') { throw }
         return ' 当前账号缺少写入权限。点击操作后，可按提示使用管理员权限。'
+    }
+}
+
+function Assert-PbzBundledLoaderAccess($Plan) {
+    $script:pbzInstallerStage = 'permissions'
+    $sampleRun = Join-Path $stateRoot 'Backups/20000101-000000-00000000'
+    foreach ($name in $Plan.Files.Keys) {
+        $target = Join-Path $platform $name
+        Assert-PbzPathLength $target
+        Assert-PbzPathLength (Join-Path $sampleRun ('Work/Loader/' + $name))
+        if ($Plan.Files[$name].Before) { Assert-PbzPathLength (Join-Path $sampleRun ('LoaderBefore/' + $name)) }
+        Assert-PbzMoveReady $target
+        Assert-PbzWriteReady (Split-Path -Parent $target)
     }
 }

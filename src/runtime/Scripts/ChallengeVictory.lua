@@ -3,6 +3,12 @@
 -- presents a completed report and owns its short information reveal.
 local Victory = {}
 local Art, Screen, Profile = require("ArtAssets"), require("NativeScreen"), require("PlayerProfile")
+local function localize(value) return Screen.localize and Screen.localize(value) or value end
+local function captionExtent(value)
+    local displayed = localize(value)
+    local _, length = displayed:gsub("[^\128-\191]", "")
+    return math.max(1, length) * (displayed == value and 26 or 16)
+end
 local Portraits = require("PortraitLayout")
 local Feedback = require("ParameterFeedback")
 local StampPress = require("StampPress")
@@ -85,10 +91,10 @@ end
 local function requestModal(session)
     session.before, session.deadline = ownModals(session.controller), os.time() + 4
     local descriptor = checked(required(DESCRIPTORS):CreateConfirmationOk(session.pawn,
-        FText(session.practice and "" or session.info.header),
-        FText(session.practice and "" or session.info.name .. "\n" .. session.info.time)), "无法创建原生结算描述")
+        FText(localize(session.practice and "" or session.info.header)),
+        FText(session.practice and "" or localize(session.info.name) .. "\n" .. session.info.time)), "无法创建原生结算描述")
     for index, label in ipairs(LABELS) do
-        descriptor.ButtonActions[index] = { Result = index - 1, OptionalDisplayText = FText(session.reportOnly and(index==1 and "返回" or "")or label) }
+        descriptor.ButtonActions[index] = { Result = index - 1, OptionalDisplayText = FText(localize(session.reportOnly and(index==1 and "返回" or "")or label)) }
     end
     session.request = checked(required(CONFIRMATION):ShowConfirmationCustom(session.pawn, descriptor), "无法打开原生结算菜单")
     session.request:Activate()
@@ -127,7 +133,7 @@ local function nativePage(session, target)
     end
     for index, button in ipairs(session.buttons) do
         local label = session.reportOnly and(index==1 and "返回" or "")or target and (index == 1 and "确认" or index == 2 and "返回" or "") or LABELS[index]
-        button:SetButtonText(FText(label))
+        button:SetButtonText(FText(localize(label)))
         button:SetVisibility((session.reportOnly and index>1 or target and index==3)and 1 or 0)
         button:SetIsEnabled(session.reportOnly and index==1 or not session.reportOnly and(not target or index<=2))
         if session.practice then button:SetIsFocusable(true) end
@@ -158,7 +164,7 @@ local function equipmentGroup(session, heading, groups, counts, y, iconSize, can
             if type(item) == "table" and item.id and item.id ~= "None" and item.empty ~= true then
                 local texture, meta = Art.equipment(session.pawn, item.kind, item.id, item.level, item)
                 local widget = screen:image(texture, meta, position + 6, y + 48, iconSize - 12, iconSize - 12, canvas)
-                if valid(widget) then widget:SetToolTipText(FText(item.name or item.id)) end
+                if valid(widget) then widget:SetToolTipText(FText(localize(item.name or item.id))) end
                 if not texture then caption(screen, item.name or item.id, position + 6, y + 62, iconSize - 12, 54, 1, false, canvas) end
                 local level = type(item.level) == "number" and tostring(item.level) or "—"
                 if groupName == "accessories" or groupName == "medicines" then
@@ -208,11 +214,10 @@ local function enemyRoster(session,encounter)
             missing:SetJustification(1)
         end
         local name=member.name or member.id
-        local _,length=name:gsub("[^\128-\191]","")
-        local scale=math.min(1.5,388/(math.max(1,length)*26))
+        local scale=math.min(1.5,388/captionExtent(name))
         local label=caption(screen,name,242,33,398,52,scale,true,panel)
         label:SetJustification(1)
-        label:SetToolTipText(FText(name))
+        label:SetToolTipText(FText(localize(name)))
         session.enemyStampSlots[index]={x=1065+668,y=y+8,w=100,h=100}
     end
     -- The enemy roster owns this gate; left-side equipment may reveal longer.
@@ -346,14 +351,16 @@ showResult = function(session)
     session.stampOpacity,session.revealTickerUnavailable=nil,nil
     local first=row(session,45,75,0)
     local x,firstScale=0,1.55
-    for _,value in ipairs({info.header,info.category,info.difficulty})do
-        local _,length=value:gsub("[^\128-\191]", "")
-        local width=math.max(120,length*26*firstScale+16)
-        caption(screen,value,x,0,width,70,firstScale,true,first);x=x+width+76
+    local headingGap=76
+    if localize(info.header) ~= info.header then
+        local total=captionExtent(info.header)+captionExtent(info.category)+captionExtent(info.difficulty)
+        firstScale,headingGap=math.min(firstScale,720/total),40
     end
-    local _, nameLength = info.name:gsub("[^\128-\191]", "")
-    local _,enemyLength=info.enemy:gsub("[^\128-\191]", "")
-    local nameScale = math.min(1.72,534/(math.max(nameLength,1)*26),304/(math.max(enemyLength,1)*26))
+    for _,value in ipairs({info.header,info.category,info.difficulty})do
+        local width=math.max(120,captionExtent(value)*firstScale+16)
+        caption(screen,value,x,0,width,70,firstScale,true,first);x=x+width+headingGap
+    end
+    local nameScale = math.min(1.72,534/captionExtent(info.name),304/captionExtent(info.enemy))
     local second=row(session,130,85,.25)
     caption(screen, info.name, 0, 0, 550, 85, nameScale, true,second)
     caption(screen, info.enemy, 580, 0, 320, 85, nameScale,true,second)
@@ -365,7 +372,7 @@ showResult = function(session)
     caption(screen,info.time,0,38,440,95,2.8,true,fourth)
     local damage=caption(screen,info.damage,460,38,420,95,2.8,true,fourth)
     if type(session.report.damageTakenNote)=="string" and session.report.damageTakenNote~="" then
-        damage:SetToolTipText(FText(session.report.damageTakenNote))
+        damage:SetToolTipText(FText(localize(session.report.damageTakenNote)))
     end
     equipmentGroup(session,"出战装备",{"mainWeapons","shadowWeapons"},{2,2},0,118,row(session,495,165,1.0))
     equipmentGroup(session,"饰品",{"accessories"},{6},0,94,row(session,675,145,1.25))

@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Screen = require("NativeScreen")
 local Style = require("ParameterStyle")
 local Feedback = require("ParameterFeedback")
@@ -145,7 +146,7 @@ local function nativeAppearance(screen, label, width, height, glow, leftAligned)
     appearance.SelectedOpacity = hasTemplate and template.SelectedOpacity or 1
     appearance.UnselectedOpacity = hasTemplate and template.UnselectedOpacity or 1
     appearance.bOverride_ButtonText = true
-    local text = FText(label)
+    local text = Locale.ftext(label)
     appearance.ButtonText = text
     appearance:SetButtonText(text)
     appearance:SetMinDimensions(glow.width, glow.height)
@@ -200,7 +201,8 @@ local function buttonAppearance(screen, label, width, height, glow, leftAligned)
     return highlight
 end
 
-function UI.button(screen, label, x, y, width, height, callback, canvas, compact, leftAligned, captionColor, ownerCanvas)
+function UI.button(screen, label, x, y, width, height, callback, canvas, compact, leftAligned, captionColor, ownerCanvas,
+    fitCaption)
     local widget, embedded = Style.button(screen.modal, screen.controller, screen.tree, "")
     embedded:SetVisibility(1)
     widget:SetMinDimensions(width, height)
@@ -208,18 +210,25 @@ function UI.button(screen, label, x, y, width, height, callback, canvas, compact
     Feedback.configureArrow(widget)
 
     local fontSize = compact and 27 or 39
-    local characters = #label:gsub("[\128-\191]", "")
+    local characters = #Locale.text(label):gsub("[\128-\191]", "")
     local glowWidth = math.min(width - 12, math.max(146, characters * fontSize + (compact and 66 or 150)))
     local glowHeight = compact and math.min(height, NATIVE_GLOW_HEIGHT) or 68
     local glow = { x = leftAligned and 0 or (width - glowWidth) / 2, y = (height - glowHeight) / 2,
         width = glowWidth, height = glowHeight }
-    local appearance, animation, caption, fontFallback = buttonAppearance(screen, label, width, height, glow, leftAligned)
+    local appearance, animation, caption, fontFallback =
+        buttonAppearance(screen, fitCaption and "" or label, width, height, glow, leftAligned)
     local visuals = screen:make("CanvasPanel")
     visuals:SetVisibility(3)
     visuals:SetClipping(1)
     screen:place(visuals, x, y, width, height, canvas).Slot:SetZOrder(21)
     screen:place(appearance, glow.x, glow.y, glow.width, glow.height, visuals)
-    if not animation then
+    if fitCaption then
+        local inset = leftAligned and 30 or 12
+        local fitBox
+        caption, fitBox = screen:fitText(label, inset, 0, width - inset - 12, height, true, visuals, fontSize, not leftAligned)
+        fitBox.Slot:SetZOrder(22)
+        fontFallback = nil
+    elseif not animation then
         local inset = leftAligned and 30 or 12
         local frame = screen:make("Overlay")
         frame:SetVisibility(3)
@@ -227,11 +236,13 @@ function UI.button(screen, label, x, y, width, height, callback, canvas, compact
         screen:place(frame, inset, 0, width - inset - 12, height, visuals).Slot:SetZOrder(22)
         caption = Style.text(screen.tree, label, true, fontSize)
         caption:SetJustification(leftAligned and 0 or 1)
-        caption:SetShadowOffset({ X = 1, Y = 2 })
-        caption:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = .9 })
         local slot = frame:AddChildToOverlay(caption)
         slot:SetHorizontalAlignment(0)
         slot:SetVerticalAlignment(2)
+    end
+    if fitCaption or not animation then
+        caption:SetShadowOffset({ X = 1, Y = 2 })
+        caption:SetShadowColorAndOpacity({ R = 0, G = 0, B = 0, A = .9 })
     end
     if captionColor then colorCaption(caption, captionColor) end
     return setmetatable({ widget = widget, appearance = appearance, animation = animation,
@@ -251,7 +262,7 @@ local function hint(screen, bar, text, row, canvas, width, action)
         Assets.class(PROMPT), screen.controller)
     assert(valid(prompt), "无法创建原版按键提示")
     local handle = { DataTable = asset(ACTIONS), RowName = FName(row) }
-    local label = FText(text)
+    local label = Locale.ftext(text)
     prompt.InputActions, prompt.DisplayText = handle, label
     prompt.InputActionWidget:SetInputAction(handle)
     prompt.RichText:SetPBZFormatText(label)
@@ -277,9 +288,12 @@ function UI.footer(screen, canvas, extra, extraAction, pageLabel, showConfirm, o
         gap:SetSize({ X = 30, Y = 0 })
         bar:AddChildToHorizontalBox(gap)
     end
-    if extra then add(extra, "GenericFaceButtonTop", extra == "成就" and 82 or 174, extraAction) end
-    if showConfirm then add("确定", "DefaultConfirm", 98) end
-    hint(screen, bar, "返回", "DefaultClose", canvas, 82, onBack)
+    if extra then
+        local width = Locale.isEnglish() and 224 or (extra == "成就" and 82 or 174)
+        add(extra, "GenericFaceButtonTop", width, extraAction)
+    end
+    if showConfirm then add("确定", "DefaultConfirm", Locale.isEnglish() and 120 or 98) end
+    hint(screen, bar, "返回", "DefaultClose", canvas, Locale.isEnglish() and 98 or 82, onBack)
 end
 
 function UI.heading(screen, title, canvas)
@@ -520,8 +534,8 @@ function View:difficultyDescription()
         rules:SetVisibility(details and 3 or 2)
         blueprint:SetVisibility(details and 2 or 3)
         if details then
-            for key, body in pairs(bodies) do body:SetText(FText(details[key])) end
-            failure:SetText(FText(details.failure))
+            for key, body in pairs(bodies) do body:SetText(Locale.ftext(details[key])) end
+            failure:SetText(Locale.ftext(details.failure))
         end
     end
 end
@@ -545,7 +559,7 @@ end
 function View:prep()
     self:header(Profile.name)
     if Progress.testRange then
-        self:rail(("从第 %d 层开始短测"):format(Progress.testRange.first), 1, function() self:enter() end)
+        self:rail(Locale.format("从第 %d 层开始短测", Progress.testRange.first), 1, function() self:enter() end)
         return
     end
     local stats = Profile.read(self.path, self.tier)
@@ -602,12 +616,12 @@ function View:achievements()
         local description = unlocked and item.condition and item[3] or ""
         local _, extraLines = description:gsub("\n", "")
         local show = function()
-            state:SetText(FText(unlocked and "已解锁" or "未解锁"))
-            name:SetText(FText(label))
+            state:SetText(Locale.ftext(unlocked and "已解锁" or "未解锁"))
+            name:SetText(Locale.ftext(label))
             name:OverrideTextColor(nameColor or NORMAL_NAME)
-            detail:SetText(FText(hidden and "解锁后公开。" or item.condition or item[3]))
+            detail:SetText(Locale.ftext(hidden and "解锁后公开。" or item.condition or item[3]))
             flavor.Slot:SetPosition({ X = 1300, Y = 486 - 32 * extraLines })
-            flavor:SetText(FText(description))
+            flavor:SetText(Locale.ftext(description))
         end
         local col, row = (index - 1) % 3, math.floor((index - 1) / 3)
         local x, y = 100 + col * 380, gridTop + row * rowStep
@@ -623,7 +637,7 @@ function View:achievements()
             115, 230, 990, 60, false, self.layer, 32)
     end
     self.extra = function() self.filter = self.filter % #FILTERS + 1; self:go("achievements") end
-    self.footerText = "筛选 · " .. FILTERS[self.filter]
+    self.footerText = Locale.format("筛选 · %s", Locale.text(FILTERS[self.filter]))
 end
 
 local FLOORS_PER_PAGE = 10
@@ -662,7 +676,7 @@ function View:warmup()
 
     for floor = first, last do
         local index = floor - first + 1
-        self:option(("第 %d 层"):format(floor), 150, 184 + (index - 1) * 66, 438, 62,
+        self:option(Locale.format("第 %d 层", floor), 150, 184 + (index - 1) * 66, 438, 62,
             function() self:practice(floor) end, true)
         self.options[index].details = function() self:showWarmupRoster(floor) end
     end
@@ -699,9 +713,9 @@ function View:records()
         local result = entry.outcome == "win" and "通关"
             or entry.timedOut and "超时战败" or "战败"
         self.screen:text(result, 128, y + 8, 216, 39, true, self.layer, 25)
-        self.screen:text("已通过 " .. entry.cleared .. " 层", 360, y + 8, 310, 39, false, self.layer, 25)
+        self.screen:text(Locale.format("已通过 %d 层", entry.cleared), 360, y + 8, 310, 39, false, self.layer, 25)
         if self.tier == "entry" and entry.remaining then
-            self.screen:text("结算 " .. Timer.format(entry.remaining, true), 730, y + 8, 272, 39, false, self.layer, 25)
+            self.screen:text(Locale.format("结算 %s", Timer.format(entry.remaining, true)), 730, y + 8, 272, 39, false, self.layer, 25)
         else
             self.screen:text(Profile.time(entry.milliseconds), 730, y + 8, 220, 39, false, self.layer, 25)
         end
@@ -721,7 +735,7 @@ function View:enter()
         return
     end
     if self.saved then
-        self:dialog("已保存至第 " .. self.saved.cleared .. " 层。是否继续挑战？", {
+        self:dialog(Locale.format("已保存至第 %d 层。是否继续挑战？", self.saved.cleared), {
             { "继续挑战", function() self.start({ mode = "bloody-palace", palaceTier = tier, palaceResume = true }) end },
             { "重新开始", function() self:restart() end },
         })
@@ -731,21 +745,21 @@ function View:enter()
 end
 
 function View:confirmNewRun(tier, onCancel)
-    self:dialog("是否以" .. Profile.tier(tier).name .. "难度进入幻境，从第 1 层开始？", {
+    self:dialog(Locale.format("是否以%s难度进入幻境，从第 1 层开始？", Locale.text(Profile.tier(tier).name)), {
         { "确定", function() self.start({ mode = "bloody-palace", palaceTier = tier }) end },
     }, onCancel)
 end
 
 function View:restart()
     local tier = self.tier
-    self:dialog(("当前已有第 %d 层的进度。开启新一轮挑战将会失去这份进度，是否继续？"):format(self.saved.cleared), {
+    self:dialog(Locale.format("当前已有第 %d 层的进度。开启新一轮挑战将会失去这份进度，是否继续？", self.saved.cleared), {
         { "继续", function() self:confirmNewRun(tier, function() self:enter() end) end },
     }, function() self:enter() end)
 end
 
 function View:practice(floor)
     local tier = self.tier
-    self:dialog(("是否练习第 %d 层？练习不计积分，也不解锁成就。"):format(floor), {
+    self:dialog(Locale.format("是否练习第 %d 层？练习不计积分，也不解锁成就。", floor), {
         { "确定", function() self.start({ mode = "bloody-palace", palaceTier = tier, palacePractice = floor }) end },
     })
 end
@@ -928,7 +942,7 @@ function UI.open(session, screen, path, start, leave, openDialog, state, firstAs
         if state.numberText ~= nil and state.page == "blueprint" then
             self:choose(self.options[self.index])
             if self.blueprintNumber then
-                self.blueprintNumber.box:SetText(FText(state.numberText))
+                self.blueprintNumber.box:SetText(Locale.ftext(state.numberText))
                 self.blueprintNumber.box:SetKeyboardFocus()
             end
         elseif state.fieldText ~= nil and state.page == "blueprint" then

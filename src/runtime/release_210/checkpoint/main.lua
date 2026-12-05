@@ -467,7 +467,7 @@ local function prepareSession(system)
     end
     if installedConfig then
         local defaultTarget = fullMenu and selectedEntry and selectedEntry.id or nil
-        log("版本 2.2.0；平台=" .. (installedConfig.platform or "steam")
+        log("版本 2.2.2；平台=" .. (installedConfig.platform or "steam")
             .. "; 地图=单存点套用轮回; 测试场=" .. #require("ArenaMenuCatalog").sceneChoices("training")
             .. "图自选杂兵; 主轮询=100ms; 双钺脱战保留煞气")
         local palacePath, palaceLoadoutPath = require("BloodyPalaceProgress").paths(profile, loadoutMemoryPath)

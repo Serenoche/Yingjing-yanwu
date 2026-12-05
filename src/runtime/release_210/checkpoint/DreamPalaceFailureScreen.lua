@@ -1,4 +1,5 @@
 local StageScreen = require("StageScreen")
+local Locale = require("ArenaLocale")
 local FailureScreen, View = {}, {}
 View.__index = View
 
@@ -92,10 +93,6 @@ function FailureScreen.new(cause)
 end
 
 function View:open(controller, now)
-    local texture = loadTitle(controller)
-    local width, height = texture:Blueprint_GetSizeX(), texture:Blueprint_GetSizeY()
-    assert(width > 0 and height > 0, "沉梦贴图尺寸无效")
-    local titleWidth = TITLE_HEIGHT * width / height
     self.layer = StageScreen.fullscreenCover(controller, DARK)
     local fit = widget("ScaleBox", self.layer.border)
     fit:SetStretch(2)
@@ -114,12 +111,30 @@ function View:open(controller, now)
         else log("splash layer unavailable: " .. tostring(layer)) end
     end
 
-    local title = widget("Image", canvas)
-    title:SetBrushFromTexture(texture, false)
-    -- Optical center of the ink on the original transparent canvas.
+    local title, position, size
+    if Locale.isEnglish() then
+        title = widget("TextBlock", canvas)
+        local font = title.Font
+        font.Size = 104
+        title:SetFont(font)
+        title:SetJustification(1)
+        title:SetColorAndOpacity({ SpecifiedColor = { R = .70, G = .16, B = .13, A = 1 }, ColorUseRule = 0 })
+        title:SetText(Locale.ftext("战败"))
+        position, size = { X = 360, Y = 450 }, { X = 1200, Y = 180 }
+    else
+        local texture = loadTitle(controller)
+        local width, height = texture:Blueprint_GetSizeX(), texture:Blueprint_GetSizeY()
+        assert(width > 0 and height > 0, "沉梦贴图尺寸无效")
+        local titleWidth = TITLE_HEIGHT * width / height
+        title = widget("Image", canvas)
+        title:SetBrushFromTexture(texture, false)
+        -- Optical center of the ink on the original transparent canvas.
+        position = { X = DESIGN_WIDTH / 2 - titleWidth * .548, Y = DESIGN_HEIGHT / 2 - TITLE_HEIGHT * .515 }
+        size = { X = titleWidth, Y = TITLE_HEIGHT }
+    end
     local slot = checked(canvas:AddChildToCanvas(title), "无法挂载沉梦字图")
-    slot:SetPosition({ X = DESIGN_WIDTH / 2 - titleWidth * .548, Y = DESIGN_HEIGHT / 2 - TITLE_HEIGHT * .515 })
-    slot:SetSize({ X = titleWidth, Y = TITLE_HEIGHT })
+    slot:SetPosition(position)
+    slot:SetSize(size)
     title:SetRenderOpacity(0)
     self.title, self.shownAt = title, now
     log(("shown; cause=%s; duration=%.2fs; splash layers=%d"):format(self.cause, DURATION, #self.splash))

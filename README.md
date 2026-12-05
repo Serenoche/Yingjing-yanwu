@@ -4,6 +4,18 @@
 
 An unofficial Phantom Blade Zero arena mod with testing, practice, boss challenges, the 101-floor Dream Palace, and shareable player-built Dream Palace challenges.
 
+## 2.2.2 更新
+
+- 游戏界面设为英文时，演武标题入口和主要菜单使用英文。场地名经术语审校，长标题会按可用宽度缩放。
+- 修复浊梦开战前丢失 AI 控制器后卡住、通用场地大师兄群战闪退，以及炎茹大招落点越界。
+- 安装器可识别现有 UE4SS，支持保留现有前置或换用随包的 UE4SS 4.0.0。
+
+[下载 2.2.2 安装包](https://github.com/Serenoche/Yingjing-yanwu/releases/tag/v2.2.2) · [完整更新说明](docs/RELEASE_NOTES_2.2.2.md)
+
+## 2.2.1 更新
+
+- 修复绝技命中启用了脱压回气的敌人时可能卡死的问题。 [更新说明](docs/RELEASE_NOTES_2.2.1.md)
+
 ## 2.2.0 更新
 
 [下载 2.2.0 正式安装包与更新说明](https://github.com/Serenoche/Yingjing-yanwu/releases/tag/v2.2.0)
@@ -74,7 +86,7 @@ An unofficial Phantom Blade Zero arena mod with testing, practice, boss challeng
 
 ## 获取与构建
 
-这是 **2.2.0 正式版源码仓库**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
+这是 **影境演武 2.2.2 源码仓库**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
 
 浊梦结算配乐调用玩家本机的《赤黑诀别》。新增素材优先调用游戏原版资源或使用自制素材，见 [发行素材约定](docs/SOURCE_SCOPE.md#发行素材)。
 
@@ -102,7 +114,7 @@ python -m unittest discover -s tests -v
 
 Steam 的 `CL-302256` 和 `CL-304629` 支持自订 AI 压力。Epic 使用原版 AI 压力。
 
-安装器优先复用已有可识别的 UE4SS，并保留其他 MOD 与加载器配置；没有前置时再安装随包提供的前置。不同前置布局或其他 MOD 的实际组合仍可能需要单独验证。
+安装器显示检测到的 UE4SS 版本。现有前置可用时默认保留。选用随包 4.0.0 时，安装器会备份被替换的前置文件及配置，保留其他 MOD 文件和存档。
 
 Custom AI pressure is available on Steam CL-302256 and CL-304629 with a compatible UE4SS. The installer checks native checkpoint functions and map indices for newer Epic builds. It reuses recognized loaders and preserves other mods and settings.
 

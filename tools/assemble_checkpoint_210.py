@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256 as hash_bytes
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
 import sys
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from arena_core import core_resources
 from build import INSTALLER_PROBE_DLL, INSTALLER_PROBE_HASH, ROOT, sha256, verify_installer_probe
@@ -16,9 +19,20 @@ from stage_checkpoint_210 import CHECKPOINT_ARTWORK, MINGZHU_AI_INPUTS, PRESETS,
 
 
 HOST = "影境演武安装器.exe"
-INSTALLER_REVISION = "P3"
+INSTALLER_REVISION = "P4"
 BARRIER = "PBZSaveBarrier.dll"
 PRESSURE = "PBZDreamPressureNative.dll"
+UE4SS_400_ARCHIVE = "UE4SS_v4.0.0.zip"
+UE4SS_400_SHA256 = "251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45"
+UE4SS_400_FILES = (
+    "dwmapi.dll", "ue4ss/UE4SS.dll", "ue4ss/LICENSE", "ue4ss/UE4SS-settings.ini",
+    "ue4ss/Mods/shared/UEHelpers/UEHelpers.lua",
+)
+PBZ_LOADER_CONFIG = (
+    "ue4ss/MemberVariableLayout.ini", "ue4ss/UE4SS_Signatures/GNatives.lua",
+    "ue4ss/UE4SS_Signatures/GUObjectArray.lua",
+    "ue4ss/Mods/mods.txt", "ue4ss/Mods/PBZTestArena/enabled.txt",
+)
 README = """# 影境演武 {version} 安装说明
 
 演武使用 52 处原版存点。Steam 支持 1.0304629（CL-304629_JKS-17496）、参考版 CL-302256_JKS-17280 和旧版 CL-301524_JKS-17219。Epic 保留已适配的参考版本，其他 Epic 构建须通过原生存档接口和地图索引校验。
@@ -134,12 +148,42 @@ def copy_reference_checkpoint(source: Path, overlay: Path, files: dict[str, str]
             copy_verified(local_file(source, name), overlay / relative, digest)
 
 
-def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Path, channel: str) -> dict:
+def stage_loader(source: Path, destination: Path, hashes: dict[str, str], version: str,
+                 archive: Path | None) -> dict:
+    if version == "3.0.1" and archive is None:
+        prefix = SCRIPTS_DIR.as_posix() + "/"
+        for name, digest in hashes.items():
+            if not name.startswith(prefix):
+                copy_verified(local_file(source, name), destination / name, digest)
+        return {"version": version, "commit": "1ceefac8"}
+    if version != "4.0.0":
+        raise ValueError(f"Unexpected UE4SS version or archive for this build: {version}")
+
+    archive = archive or ROOT / "local-inputs" / UE4SS_400_ARCHIVE
+    if not archive.is_file():
+        raise FileNotFoundError(f"Provide the official UE4SS 4.0.0 archive at {archive} or use --ue4ss-zip")
+    data = archive.read_bytes()
+    if hash_bytes(data).hexdigest() != UE4SS_400_SHA256:
+        raise ValueError("UE4SS archive must be the official UE4SS_v4.0.0.zip (30afe5ff)")
+    with ZipFile(BytesIO(data)) as upstream:
+        for name in UE4SS_400_FILES:
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(upstream.read(name))
+    # The PBZ configuration was merged upstream after the 4.0.0 archives were published.
+    for name in PBZ_LOADER_CONFIG:
+        copy_verified(local_file(source, name), destination / name, hashes[name])
+    return {"version": version, "commit": "30afe5ff", "archiveSha256": UE4SS_400_SHA256}
+
+
+def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Path, channel: str,
+             ue4ss_zip: Path | None = None) -> dict:
     if output.exists():
         raise FileExistsError(output)
 
     profile = read_json(ROOT / "RELEASE_PROFILE.json")
     version = profile["version"]
+    loader_version = profile["ue4ss"]["release" if channel == "release" else "development"]
     runtime_manifest = local_file(ROOT, profile["runtimeManifest"])
     base_runtime = base / RUNTIME_DIR
     distribution = read_json(base / "PackageManifest.json")
@@ -165,11 +209,8 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
     with TemporaryDirectory(dir=output.parent, prefix="native-210-") as temporary:
         package = Path(temporary) / "package"
         runtime = package / RUNTIME_DIR
-        script_prefix = SCRIPTS_DIR.as_posix() + "/"
-        common = {name: digest for name, digest in loader_hashes.items() if not name.startswith(script_prefix)}
-        for name, digest in common.items():
-            copy_verified(local_file(base_runtime / "Payload", name), runtime / "Payload" / name, digest)
-        write_json(runtime / "PayloadHashes.json", common)
+        loader = stage_loader(base_runtime / "Payload", runtime / "Payload", loader_hashes, loader_version, ue4ss_zip)
+        write_json(runtime / "PayloadHashes.json", file_hashes(runtime / "Payload"))
 
         checkpoint_root = runtime / "CheckpointPayload"
         overlay = checkpoint_root / SCRIPTS_DIR
@@ -222,6 +263,9 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
         shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", package / "THIRD_PARTY_NOTICES.md")
         shutil.copyfile(ROOT / "src/save_tool/vendor/LICENSE.MIT", package / "JSON-LICENSE.MIT")
         readme = README.format(version=version)
+        readme += (f"\n安装包随附 UE4SS {loader_version}。"
+                   "检查安装会显示现有 UE4SS 版本。可保留现有前置，或选择随包版本。"
+                   "更换时会备份旧前置的被替换文件和配置，保留其他 MOD 与存档。\n")
         if version.startswith("2.2."):
             shutil.copyfile(ROOT / "tools/dream_blueprint.html", package / "造梦编辑器.html")
             shutil.copyfile(ROOT / f"docs/RELEASE_NOTES_{version}.md", package / "更新说明.md")
@@ -232,6 +276,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
             "schemaVersion": 1, "version": version, "channel": channel, "baseVersion": distribution["version"],
             "baseManifestSha256": sha256(base / "PackageManifest.json"),
             "runtimeManifestSha256": sha256(runtime_manifest),
+            "ue4ss": loader,
             "nativeBuild": compiled, "installerBuild": host_build, "installed": False, "gameLaunched": False,
         })
 
@@ -250,7 +295,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
         (package / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
         package.rename(output)
     return {"version": version, "channel": channel, "installerRevision": INSTALLER_REVISION,
-            "mapSlots": 52, "files": len(inventory), "output": str(output)}
+            "ue4ss": loader, "mapSlots": 52, "files": len(inventory), "output": str(output)}
 
 
 def main() -> int:
@@ -258,6 +303,7 @@ def main() -> int:
     for part in ("base", "stage", "native", "installer", "output"):
         parser.add_argument("--" + part, type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--channel", choices=("internal", "release"), default="internal")
+    parser.add_argument("--ue4ss-zip", type=Path, help=f"Path to the official {UE4SS_400_ARCHIVE}")
     try:
         print(json.dumps(assemble(**vars(parser.parse_args())), ensure_ascii=False, indent=2))
         return 0

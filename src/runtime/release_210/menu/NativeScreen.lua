@@ -2,8 +2,10 @@
 -- AddToViewport, input mode, focus owner, save or gameplay state is changed.
 local Style = require("ParameterStyle")
 local Feedback = require("ParameterFeedback")
+local Locale = require("ArenaLocale")
 local Screen, Instance = {}, {}
 Instance.__index = Instance
+Screen.localize = Locale.text
 local CLICK = "/Script/UMG.Widget:ForceLayoutPrepass"
 local DEFAULT_BUTTON_DELEGATE = "OnButtonBaseClicked"
 local FADE_MATERIALS = {
@@ -58,6 +60,18 @@ function Instance:text(value, x, y, width, height, heading, canvas, fontSize)
     self:place(widget, x, y, width, height, canvas)
     return widget
 end
+function Instance:fitText(value, x, y, width, height, heading, canvas, fontSize, centered)
+    local box = self:make("ScaleBox")
+    box:SetVisibility(3)
+    box:SetStretch(2) -- ScaleToFit
+    box:SetStretchDirection(1) -- DownOnly
+    local widget = Style.text(self.tree, value, heading, fontSize)
+    local slot = checked(box:SetContent(widget), "无法挂载自适应文字")
+    slot:SetHorizontalAlignment(centered and 2 or 1)
+    slot:SetVerticalAlignment(2)
+    self:place(box, x, y, width, height, canvas)
+    return widget, box
+end
 function Instance:textScaled(value, x, y, width, height, scale, heading, canvas)
     local widget = self:text(value, x, y, width, height, heading, canvas)
     -- Resize glyphs before Slate lays them out. The inherited UMG DPI and
@@ -67,6 +81,9 @@ function Instance:textScaled(value, x, y, width, height, scale, heading, canvas)
     return widget
 end
 function Instance:artHeading(label, x, canvas)
+    if Locale.isEnglish() then
+        return self:text(label, x, 61, 960, 78, true, canvas, 54)
+    end
     local file = MODE_TITLES[label]
     if not file or not scriptDirectory then return end
     local title = titleTextures[file]

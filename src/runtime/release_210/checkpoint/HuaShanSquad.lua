@@ -360,6 +360,11 @@ function Squad.portable(scene, entry, stage, gameplay, system, pawn, cycle, arri
     if not scene.portableBossMechanics then return end
     local specifications = portableFormations(entry, stage)
     if #specifications == 0 then return end
+    if entry.category == "group" or entry.category == "custom_group" then
+        -- The portable spawner is not a native MobDomain. Keep the selected bosses independent.
+        log(("group fallback scene=%s entry=%s formations=%d"):format(scene.id, entry.id, #specifications))
+        return
+    end
     local world = address(SceneArena.runtimeWorld(pawn))
     if not world then return nil, "等待华山队伍的战斗世界" end
     local spawnerClass, why = SpawnClass.resolve(SPAWNER_CLASS, arrival)

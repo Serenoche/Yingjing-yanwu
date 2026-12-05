@@ -30,6 +30,12 @@ local function valid(object)
     return object ~= nil and object:IsValid()
 end
 
+local function inActiveWorld(actor)
+    if not activeWorld or not valid(actor) then return false end
+    local world = actor:GetWorld()
+    return valid(world) and world:GetAddress() == activeWorld
+end
+
 local function required(path)
     local object = StaticFindObject(path)
     assert(valid(object), "缺少原生接口：" .. path)
@@ -51,7 +57,7 @@ end
 local function findExact(spec)
     local atLocation
     for _, actor in ipairs(FindAllOf(spec[1]) or {}) do
-        if valid(actor) and actor:GetWorld():GetAddress() == activeWorld then
+        if inActiveWorld(actor) then
             if actor:GetFName():ToString():sub(1, #spec[2]) == spec[2] then return actor end
             if spec[3] then
                 local p = actor:K2_GetActorLocation()
@@ -68,7 +74,7 @@ local function findBell()
     if valid(exact) then return exact end
     for _, class in ipairs({ BELL[1], "MelodiousBell" }) do
         for _, actor in ipairs(FindAllOf(class) or {}) do
-            if valid(actor) and actor:GetWorld():GetAddress() == activeWorld and inHouse(actor:K2_GetActorLocation()) then
+            if inActiveWorld(actor) and inHouse(actor:K2_GetActorLocation()) then
                 local id = actor.BellID
                 if id and (type(id) == "string" and id or id:ToString()) == BELL_ID then return actor end
             end
@@ -205,7 +211,7 @@ local function removeNpcStorySpawner(spawner)
 end
 
 local function disableStoryEntry(actor, shape)
-    if not valid(actor) or not valid(shape) or actor:GetWorld():GetAddress() ~= activeWorld then return end
+    if not valid(shape) or not inActiveWorld(actor) then return end
     local p = actor:K2_GetActorLocation()
     if math.abs(p.X + 193003.6) > 8 or math.abs(p.Y + 115937.52) > 8 or math.abs(p.Z - 4499909) > 8 then return end
     if shape:GetCollisionProfileName():ToString() ~= "Profile_NpcFlowInteract" then return end
@@ -262,7 +268,7 @@ local function suppressStory(keep)
     end
     for _, class in ipairs(STORY_CHARACTERS) do
         for _, actor in ipairs(FindAllOf(class) or {}) do
-            if valid(actor) and actor:GetWorld():GetAddress() == activeWorld and inHouse(actor:K2_GetActorLocation())
+            if inActiveWorld(actor) and inHouse(actor:K2_GetActorLocation())
                 and not (keep and keep(actor)) then
                 if class == "BP_NPC_ZuoShang_C" then
                     local spawner = actor.NPCSpawner

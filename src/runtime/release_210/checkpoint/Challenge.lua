@@ -269,7 +269,7 @@ end
 
 local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, scene, nativeEncounter, mounts, prepareChiLian,
     palaceMechanics, statCycles, classPlan, spawnClearance, arrivalPreload, spawnSlot, bossMechanics, squad, memberIndex,
-    recoveryPoints)
+    openingRetry)
     local mathLibrary = required("/Script/Engine.Default__KismetMathLibrary")
     local spawner = required("/Script/SGameAI.Default__SGameAIFunctionLibrary")
     local class, reason
@@ -296,10 +296,8 @@ local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, sc
         candidates = { table.unpack(candidates) }
         table.insert(candidates, 1, table.remove(candidates, preferred))
     end
-    if recoveryPoints and #recoveryPoints > 0 then
-        local points = { table.unpack(recoveryPoints) }
-        for _, candidate in ipairs(candidates) do points[#points + 1] = candidate end
-        candidates = points
+    if openingRetry and openingRetry.points then
+        candidates = PalaceFormation.recoveryPoints(scene, openingRetry, memberIndex, points, separation)
     end
     local minimumDistance = entry.blueprint and 1050 or entry.regularMob and 1100 or (spawnClearance or 3000)
     local failures = {}
@@ -396,7 +394,8 @@ local function spawnBoss(entry, enemyCycle, gameplay, system, pawn, occupied, sc
                                 return nil, nil, pending
                             end
                         end
-                        return CombatSpawn.finish(gameplay, pawn, deferred, transform, enemyCycle, true, statCycles)
+                        local actor, level = CombatSpawn.finish(gameplay, pawn, deferred, transform, enemyCycle, true, statCycles)
+                        return actor, level, nil, nil, candidate
                     end
                     failure = failure or "延迟生成返回无效对象"
                 end
@@ -968,6 +967,7 @@ function Challenge:resetPalaceOpening(retry)
         self.observer = nil
     end
     self:clearStage()
+    self.palaceOpeningPoints = nil
     self.lastSample, self.nextSpawn, self.spawnDeadline, self.level = nil, nil, nil, nil
     self.retryingPalaceOpening = retry
     self.status, self.message = "waiting", "正在重试本层接战"
@@ -1093,13 +1093,16 @@ function Challenge:spawnStage(gameplay, system, pawn)
     local stage = self.entry.stages[self.stageIndex]
     local archerArena = #stage.members == 1 and stage.members[1].id == "BP_Monster_DuYanBoss"
         and require("MingzhuConfig").isActive(self.palace)
-    if (not self.palace or archerArena) and not self.bossMechanics then
-        local mechanics, reason = BossMechanics.new(pawn, gameplay, system, self.scene, stage)
+    if not self.bossMechanics then
+        local mechanics, reason = BossMechanics.new(pawn, gameplay, system, self.scene, stage, self.palace and not archerArena)
         if reason then spawnWait(self, gameplay, pawn, reason); return false end
         self.bossMechanics = mechanics
     end
+    local openingRetry = type(self.retryingPalaceOpening) == "table" and self.retryingPalaceOpening or nil
     local slots, formationReason
-    if not stage.blueprint then slots, formationReason = PalaceFormation.prepare(self, stage, pawn) end
+    if not stage.blueprint and not (openingRetry and openingRetry.points) then
+        slots, formationReason = PalaceFormation.prepare(self, stage, pawn)
+    end
     if formationReason then spawnWait(self, gameplay, pawn, formationReason); return false end
     if LionArena.required(stage) and not self.lionArena then
         local area,reason=LionArena.new(pawn,self.scene,gameplay,system)
@@ -1118,7 +1121,7 @@ function Challenge:spawnStage(gameplay, system, pawn)
         self.palaceMechanics = mechanics
     end
     Limits.open(self, pawn)
-    local actors, levels = {}, {}
+    local actors, levels, openingPoints = {}, {}, self.palace and {} or nil
     local spawningMember
     local statCycles = self.palace and self.entry.statCycles or nil
     local spawnClearance = self.stageIndex > 1 and self.scene.phaseSpawnClearance or self.scene.spawnClearance
@@ -1157,17 +1160,16 @@ function Challenge:spawnStage(gameplay, system, pawn)
             spawningMember = member
             local cycle = self.enemyCycle
             if self.palace then cycle = member.enemyCycle or stage.enemyCycle or cycle end
-            local recoveryPoints = self.retryingPalaceOpening and member.regularMob
-                and PalaceFormation.recoveryPoints(self, index)
-            local actor, level, reason, rejectedSlot = spawnBoss(member, cycle, gameplay, system, pawn, occupied, self.scene,
+            local actor, level, reason, rejectedSlot, point = spawnBoss(member, cycle, gameplay, system, pawn, occupied, self.scene,
                 self.lengtu, self.mounts, prepareChiLian, self.palaceMechanics, member.statCycles or statCycles,
-                classPlan, spawnClearance, arrival, slots and slots[index], self.bossMechanics, squad, index, recoveryPoints)
+                classPlan, spawnClearance, arrival, slots and slots[index], self.bossMechanics, squad, index, openingRetry)
             if not valid(actor) then
                 if rejectedSlot then PalaceFormation.reject(self, stage, rejectedSlot) end
                 spawnWait(self, gameplay, pawn, reason or "候选生成条件未满足")
                 return
             end
             actors[#actors + 1], levels[#levels + 1] = actor, level
+            if openingPoints then openingPoints[index] = point end
             if self.bossMechanics then self.bossMechanics:finishBoss(actor) end
             if squad then
                 occupied[#occupied+1] = actor
@@ -1209,6 +1211,7 @@ function Challenge:spawnStage(gameplay, system, pawn)
         return false
     end
     self.palaceFormationRetry = nil
+    self.palaceOpeningPoints = openingPoints
     self.bosses = actors
     Limits.bindEnemies(self)
     self.leiDangCannon = require("LeiDangPhaseCannon").start(stage, actors)

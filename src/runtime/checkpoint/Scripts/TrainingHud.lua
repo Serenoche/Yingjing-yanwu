@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 -- A passive child of the game's existing native layout; no input or menu stack.
 local TrainingHud = {}
 local LIBRARY = "/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary"
@@ -158,7 +159,7 @@ local function mount(session, root, rootClass)
     local body = make("VerticalBox", border)
     border:SetContent(body)
     session.title = label(body, 18, COLORS.title)
-    session.title:SetText(FText("训练场"))
+    session.title:SetText(Locale.ftext("训练场"))
     addRow(body, session.title, 0, 3)
     session.count = label(body, 14)
     addRow(body, session.count, 0, 2)
@@ -169,7 +170,7 @@ local function mount(session, root, rootClass)
     session.notice = label(body, 14, COLORS.muted)
     addRow(body, session.notice, 0, 2)
     session.empty = label(body, 14, COLORS.muted)
-    session.empty:SetText(FText("尚无测试目标"))
+    session.empty:SetText(Locale.ftext("尚无测试目标"))
     addRow(body, session.empty, 4, 2)
     session.units = {}
     for index = 1, MAX_TARGETS do
@@ -189,7 +190,7 @@ local function mount(session, root, rootClass)
         session.units[index] = unit
     end
     session.controlsTitle = label(body, 14, COLORS.title)
-    session.controlsTitle:SetText(FText("按键指引"))
+    session.controlsTitle:SetText(Locale.ftext("按键指引"))
     addRow(body, session.controlsTitle, 6, 2)
     session.controls = {}
     for index = 1, 3 do
@@ -217,7 +218,7 @@ local function refresh(session, snapshot)
     local palace = snapshot.palace
     if palace then
         if not session.palace then
-            session.title:SetText(FText("浊梦"))
+            session.title:SetText(Locale.ftext("浊梦"))
             session.empty:SetVisibility(COLLAPSED)
             session.controlsTitle:SetVisibility(COLLAPSED)
             session.target:SetVisibility(COLLAPSED)
@@ -226,13 +227,13 @@ local function refresh(session, snapshot)
             for _, widget in ipairs(session.controls) do widget:SetVisibility(COLLAPSED) end
         end
         session.palace = true
-        session.count:SetText(FText(("第 %d / %d 场　%s"):format(palace.floor, palace.count, palace.time)))
-        session.status:SetText(FText(clean(palace.target, 22)))
-        session.notice:SetText(FText(clean(snapshot.message, 42)))
+        session.count:SetText(FText(Locale.format("第 %d / %d 场　%s", palace.floor, palace.count, palace.time)))
+        session.status:SetText(FText(clean(Locale.text(palace.target), 22)))
+        session.notice:SetText(Locale.ftext(clean(snapshot.message, 42)))
         session.notice:SetVisibility(HIT_TEST_INVISIBLE)
         return
     end
-    if session.palace then session.title:SetText(FText("训练场")); session.palace = nil end
+    if session.palace then session.title:SetText(Locale.ftext("训练场")); session.palace = nil end
     local rows = {}
     for _, item in ipairs(type(snapshot.targets) == "table" and snapshot.targets or {}) do
         if #rows >= MAX_TARGETS then break end
@@ -241,18 +242,18 @@ local function refresh(session, snapshot)
     local maximum = integer(snapshot.maxTargets, 1, MAX_TARGETS, MAX_TARGETS)
     local cycle = integer(snapshot.enemyCycle, 0, 6, 0)
     local selected = snapshot.selectedId ~= nil and clean(snapshot.selectedId, 8) or nil
-    session.count:SetText(FText(("目标 %d / %d  ·  敌人轮回 %d"):format(#rows, maximum, cycle)))
+    session.count:SetText(FText(Locale.format("目标 %d / %d  ·  敌人轮回 %d", #rows, maximum, cycle)))
     local healthMode = HEALTH_MODE_LABELS[snapshot.healthMode] or (snapshot.autoheal and "自动回血" or "正常")
-    session.status:SetText(FText("生命：" .. healthMode .. "  ·  "
-        .. (selected and "当前 #" .. selected or "未选择目标")))
+    local selection = selected and Locale.format("当前 #%s", selected) or Locale.text("未选择目标")
+    session.status:SetText(FText(Locale.format("生命：%s  ·  %s", Locale.text(healthMode), selection)))
     local target = clean(snapshot.trainingTarget, 16)
     if session.targetName ~= target then
-        session.target:SetText(FText(target ~= "" and "生成对象：" .. target or ""))
+        session.target:SetText(FText(target ~= "" and Locale.format("生成对象：%s", Locale.text(target)) or ""))
         session.targetName = target
         session.target:SetVisibility(target ~= "" and HIT_TEST_INVISIBLE or COLLAPSED)
     end
     local notice = clean(snapshot.message, 22)
-    session.notice:SetText(FText(notice))
+    session.notice:SetText(Locale.ftext(notice))
     session.notice:SetVisibility(notice ~= "" and HIT_TEST_INVISIBLE or COLLAPSED)
     session.empty:SetVisibility(#rows == 0 and HIT_TEST_INVISIBLE or COLLAPSED)
     for index, unit in ipairs(session.units) do
@@ -265,12 +266,12 @@ local function refresh(session, snapshot)
             local alive = item.alive ~= false and (health == nil or health > 0)
             local status = not alive and "已死亡" or item.engaging and "接战中" or item.ai == true and "AI 开启" or "AI 关闭"
             local level = integer(item.level, 0, 1000000)
-            local name = clean(item.name, 8)
+            local name = clean(Locale.text(item.name), Locale.isEnglish() and 20 or 8)
             local caption = (selected == id and "◆ " or "") .. "#" .. id .. "  "
             if name ~= "" then caption = caption .. name .. "  " end
-            unit.title:SetText(FText(caption .. status))
+            unit.title:SetText(FText(caption .. Locale.text(status)))
             color(unit.title, selected == id and COLORS.selected or alive and COLORS.text or COLORS.dead)
-            unit.health:SetText(FText("Lv." .. (level and tostring(level) or "—") .. "  ·  " .. metric(health) .. " / " .. metric(maxHealth)))
+            unit.health:SetText(Locale.ftext("Lv." .. (level and tostring(level) or "—") .. "  ·  " .. metric(health) .. " / " .. metric(maxHealth)))
             unit.bar:SetPercent(health and maxHealth and maxHealth > 0 and math.max(0, math.min(1, health / maxHealth)) or 0)
         end
     end
@@ -279,7 +280,7 @@ local function refresh(session, snapshot)
     for _, item in ipairs(controls) do
         if #labels >= 2 * #session.controls then break end
         if type(item) == "table" then
-            local key, action = clean(item.key, 5), clean(item.action, 24)
+            local key, action = clean(item.key, 5), clean(Locale.text(item.action), 24)
             if key ~= "" and action ~= "" then labels[#labels + 1] = key .. "  " .. action end
         end
     end
@@ -287,7 +288,7 @@ local function refresh(session, snapshot)
     for index, widget in ipairs(session.controls) do
         local first, second = labels[2 * index - 1], labels[2 * index]
         widget:SetVisibility(first and HIT_TEST_INVISIBLE or COLLAPSED)
-        if first then widget:SetText(FText(first .. (second and "　·　" .. second or ""))) end
+        if first then widget:SetText(Locale.ftext(first .. (second and "　·　" .. second or ""))) end
     end
 end
 

@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Tabs = require("ArenaMapPolicy")
 local Menu = {}
 Menu.__index = Menu
@@ -26,7 +27,7 @@ function Menu:newExitMessage(context, body)
     if not valid(library) then return end
     local original = body:get():ToString()
     if self.mingzhuMedicineConfirm and original == library:MakeTextByKey("UI_Character_46"):ToString() then
-        body:set(FText("满瓶更换后按新药瓶的容量装满，未满时更换会清空剩余药量。确认更换？"))
+        body:set(Locale.ftext("满瓶更换后按新药瓶的容量装满，未满时更换会清空剩余药量。确认更换？"))
         return
     end
     if not settings then return end
@@ -41,12 +42,12 @@ function Menu:newExitMessage(context, body)
             elseif saved then
                 notice = "当前进度已保存。"
             elseif previousFloor then
-                notice = ("现在%s，下次可从第 %d 层存档点继续，进入第 %d 层。")
-                    :format(action[2], previousFloor, previousFloor + 1)
+                notice = Locale.format("现在%s，下次可从第 %d 层存档点继续，进入第 %d 层。",
+                    Locale.text(action[2]), previousFloor, previousFloor + 1)
             else
                 notice = "尚未到达存档点，下次将从第 1 层开始。"
             end
-            body:set(FText(notice .. "\n\n" .. original))
+            body:set(FText(Locale.text(notice) .. "\n\n" .. original))
             return
         end
     end

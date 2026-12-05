@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,34 @@ def write_json(path, value):
 
 
 class Checkpoint210StageTests(unittest.TestCase):
+    def test_ue4ss_400_loader_combines_verified_release_and_pbz_config(self):
+        assembly = assemble_checkpoint_210
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base, output, archive = root / "base", root / "payload", root / "loader.zip"
+            hashes = {}
+            for name in (*assembly.PBZ_LOADER_CONFIG, "ue4ss/Mods/mods.json", "ue4ss/UE4SS.dll"):
+                source = base / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                data = f"base: {name}".encode()
+                source.write_bytes(data)
+                hashes[name] = sha256(data).hexdigest()
+            with ZipFile(archive, "w") as upstream:
+                for name in assembly.UE4SS_400_FILES:
+                    upstream.writestr(name, f"upstream: {name}")
+            with self.assertRaisesRegex(ValueError, "official UE4SS_v4.0.0.zip"):
+                assembly.stage_loader(base, output, hashes, "4.0.0", archive)
+            self.assertFalse(output.exists())
+            with patch.object(assembly, "UE4SS_400_SHA256", sha256(archive.read_bytes()).hexdigest()):
+                loader = assembly.stage_loader(base, output, hashes, "4.0.0", archive)
+            self.assertEqual(loader["commit"], "30afe5ff")
+            self.assertEqual(set(assembly.file_hashes(output)), set(assembly.UE4SS_400_FILES + assembly.PBZ_LOADER_CONFIG))
+            self.assertEqual((output / "ue4ss/UE4SS.dll").read_bytes(), b"upstream: ue4ss/UE4SS.dll")
+            legacy = root / "legacy"
+            loader = assembly.stage_loader(base, legacy, hashes, "3.0.1", None)
+            self.assertEqual(loader["commit"], "1ceefac8")
+            self.assertEqual(assembly.file_hashes(legacy), hashes)
+
     def test_blueprint_modules_are_required_from_220(self):
         profile = json.loads(stage_checkpoint_210.PROFILE.read_bytes())
         manifest = json.loads((ROOT / profile["runtimeManifest"]).read_bytes())
@@ -126,7 +155,7 @@ class Checkpoint210StageTests(unittest.TestCase):
                 first_background.write_bytes(original)
                 report = stage_checkpoint_210.stage(None, output, base_release=base, menu_backgrounds=backgrounds)
             self.assertEqual({path.name for path in output.iterdir()}, {"Scripts", "CheckpointPayload.ps1"})
-            self.assertEqual(report["luaModules"], 210)
+            self.assertEqual(report["luaModules"], len(checkpoint))
             self.assertEqual(report["menuBackgrounds"], 4)
             self.assertEqual(report["playable"], 52)
             self.assertEqual(report["reserved"], 8)
@@ -140,7 +169,8 @@ class Checkpoint210StageTests(unittest.TestCase):
             script = (output / "CheckpointPayload.ps1").read_text(encoding="utf-8-sig")
             self.assertIn("$data.playableSlotCount -ne 52 -or $data.reservedSlotCount -ne 8", script)
             self.assertIn("'PBZRuntimePath.lua'", script)
-            for name in (stage_checkpoint_210.ATTACK_PERMISSION, *stage_checkpoint_210.MINGZHU_MODULES,
+            for name in (stage_checkpoint_210.ATTACK_PERMISSION, "ArenaLocale.lua", "ArenaLocaleEnglish.lua",
+                         *stage_checkpoint_210.MINGZHU_MODULES,
                          *(asset for asset, _ in stage_checkpoint_210.MINGZHU_AI_INPUTS.values())):
                 self.assertIn(f"'{name}'", script)
             legacy_installer = stage_checkpoint_210.installer_check(include_ascii_junction=False).decode("utf-8-sig")

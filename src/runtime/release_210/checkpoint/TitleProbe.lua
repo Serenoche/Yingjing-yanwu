@@ -1,5 +1,6 @@
 -- A native title entry for the isolated test profile. The caller owns save loading.
 local TitleProbe = {}
+local Locale = require("ArenaLocale")
 
 local TITLE_CLASS = "WB_StartMenu_V2_C"
 local TITLE_LEVEL = "PBZ_StartMenu_CE_WP"
@@ -252,8 +253,9 @@ function TitleProbe.close()
 end
 
 function TitleProbe.showError(menu, message)
+    Locale.refresh(true)
     local request = required("/Script/CommonGame.Default__AsyncAction_ShowConfirmation")
-        :ShowConfirmationOk(menu, FText("MOD 未能启动"), FText(message))
+        :ShowConfirmationOk(menu, Locale.ftext("MOD 未能启动"), Locale.ftext(message))
     assert(valid(request), "无法打开原版 MOD 错误提示")
     noticeRequest = request
     request:Activate()
@@ -261,6 +263,15 @@ end
 
 function TitleProbe.resume()
     if current then current.starting = false end
+end
+
+local function refreshEntryLabel(session, force)
+    local language = Locale.refresh(force)
+    if language == session.language then return end
+    local text = Locale.ftext(ENTRY_TEXT)
+    session.button.ButtonText = text
+    session.button:SetButtonText(text)
+    session.language = language
 end
 
 local function attach(session, group)
@@ -285,8 +296,7 @@ local function attach(session, group)
     button.ChangeTextDecoratorOnSelected = template.ChangeTextDecoratorOnSelected
     button.SelectedOpacity, button.UnselectedOpacity = template.SelectedOpacity, template.UnselectedOpacity
     button.bOverride_ButtonText = true
-    button.ButtonText = FText(ENTRY_TEXT)
-    button:SetButtonText(FText(ENTRY_TEXT))
+    refreshEntryLabel(session, true)
     button:SetMinDimensions(template.MinWidth, template.MinHeight)
     button:SetIsFocusable(true)
     button:SetIsSelectable(true)
@@ -323,6 +333,7 @@ function TitleProbe.update(gameplay, onStart, reopen)
             attach(session, group)
         else
             mountGroup(current, group)
+            refreshEntryLabel(current)
         end
         local session = current
         if not (session.pending or reopen) then return end

@@ -115,4 +115,21 @@ assert(flow:enter().trainingMobId == Dummy.target.id)
 flow:open("target")
 assert(flow.picker:current() == Dummy.target and Training.option(Dummy.target.id) == Dummy.target)
 
+local locale = require("ArenaLocale")
+function StaticFindObject()
+    return { IsValid = function() return true end, GetCurrentLanguage = function() return "en-US" end }
+end
+assert(locale.refresh(true) == "en")
+local wardens = Training.filters()
+local family = wardens.rows[3]
+local first = family.value()
+while family.value() ~= "Shadow Wardens" do
+    family.change(1)
+    assert(family.value() ~= first, "Missing translated family")
+end
+for _, mob in ipairs(wardens:choices()) do assert(mob.family == "鬼差") end
+assert(#wardens:choices() > 0)
+assert(Training.summary(Training.resolve("M042")) == "Grunt · Ranged · Shadow Wardens")
+assert(locale.text("鬼差") == "Ghost Warden")
+
 print("Training setup passed: filters, paging, cancellation, player profiles and scene handoff.")

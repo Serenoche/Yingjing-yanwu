@@ -28,6 +28,7 @@ local OPENING_RETRY_AFTER = 12
 local OPENING_RECOVERY_LIMIT = 35
 local OPENING_REBUILD_LIMIT = 3
 local CONTROLLER_RETRY_LIMIT = 3
+local CONTROLLER_RETRY_DELAY = .25
 local DEBUG_INVULNERABLE = "CharacterState.Stand.Invulnerable.Debug"
 local AI_UNPOSSESS = "/PBZCombatAsset/Prototypes/AI/BP_PBZAIController.BP_PBZAIController_C:ReceiveUnPossess"
 local Blueprint = require("DreamBlueprintCombat")
@@ -65,14 +66,14 @@ local function openingMotion(actor)
     if ok then return detail end
 end
 
-local function watchOpeningUnpossess(opening, floor, stage, tracedUnits)
+local function watchOpeningUnpossess(opening, floor, stage, unitsByAddress)
     if type(RegisterHook) ~= "function" then return end
     local hook = {}
     local ok, pre, post = pcall(RegisterHook, AI_UNPOSSESS, function(context, pawnParameter)
         pcall(function()
             if opening.unpossessHook ~= hook then return end
             local actor = pawnParameter:get()
-            local unit = valid(actor) and tracedUnits[tostring(actor:GetAddress())]
+            local unit = valid(actor) and unitsByAddress[tostring(actor:GetAddress())]
             if not unit then return end
             local controller = context:get()
             local destroying = actor:IsActorBeingDestroyed()
@@ -732,25 +733,22 @@ function Palace:onStageReady(challenge)
         opening.units, opening.startedAt, opening.nextAt = {}, nil, nil
         opening.nextLog, opening.slow = nil, nil
         local records = challenge.observer.recordsByAddress
-        local tracedUnits = {}
+        local unitsByAddress = {}
         for index, actor in ipairs(challenge.bosses) do
             local address = actor:GetAddress()
             local unit = { slot = index, id = stage.members[index] and stage.members[index].id or stage.id or stage.name,
                 address = tostring(address), record = records[address] }
-            unit.traceMotion = unit.id == "M065"
-            opening.units[index] = unit
-            local ok, controller = pcall(function()
+            unit.lastMotion = openingMotion(actor)
+            opening.units[index], unitsByAddress[unit.address] = unit, unit
+            local ok, controller, controllerAddress = pcall(function()
                 local controller = actor:GetController()
-                return valid(controller) and controller:GetAddress() or nil
+                if valid(controller) then return controller, controller:GetAddress() end
             end)
-            if unit.traceMotion then
-                unit.lastMotion = openingMotion(actor)
-                tracedUnits[unit.address] = unit
-            end
-            openingLog(self.floor, challenge.stageIndex, unit, "spawned", ok and controller or nil,
+            unit.previousController = ok and controller or nil
+            openingLog(self.floor, challenge.stageIndex, unit, "spawned", controllerAddress,
                 not ok and ("readError=" .. tostring(controller)) or unit.lastMotion)
         end
-        if next(tracedUnits) then watchOpeningUnpossess(opening, self.floor, challenge.stageIndex, tracedUnits) end
+        if next(unitsByAddress) then watchOpeningUnpossess(opening, self.floor, challenge.stageIndex, unitsByAddress) end
     end
     if self.mingzhuMoYuan then self.mingzhuMoYuan:close(); self.mingzhuMoYuan = nil end
     self.mingzhuCombatNotice, self.recoveryNotice = nil, nil
@@ -891,20 +889,20 @@ function Palace:engage(challenge, pawn, now, gameNow)
             local ok, result = pcall(engage.openingStatus, actor, pawn)
             status = ok and result or { reason = tostring(result) }
         end
-        if unit.traceMotion and not status.gone and not status.dead then
-            unit.lastMotion = openingMotion(actor) or unit.lastMotion
-        end
         if status.missingController then
-            unit.retryAt = unit.retryAt or gameNow + .75
+            unit.lastMotion = openingMotion(actor) or unit.lastMotion
+            unit.retryAt = unit.retryAt or gameNow + CONTROLLER_RETRY_DELAY
             local attempts = unit.attempts or 0
             if gameNow >= unit.retryAt and (attempts < CONTROLLER_RETRY_LIMIT or state.slow) then
                 unit.attempts, unit.retryAt = attempts + 1, gameNow + (state.slow and 10 or 2)
-                local recovered, result = pcall(engage.recoverOpeningController, actor, pawn)
+                local recovered, result = pcall(engage.recoverOpeningController, actor, pawn, unit.previousController)
                 status = recovered and result or { reason = tostring(result) }
                 openingLog(self.floor, stage, unit, "controller-retry", status.controller,
-                    ("attempt=%d; result=%s"):format(unit.attempts, status.reason or "ready"))
+                    ("attempt=%d; recovery=%s; result=%s"):format(unit.attempts, status.recovery or "none",
+                        status.reason or "ready"))
             end
         end
+        if status.controllerActor then unit.previousController = status.controllerActor end
         if unit.controller ~= status.controller or not status.ready then
             unit.confirmed, unit.request = nil, nil
         end
@@ -975,7 +973,18 @@ function Palace:engage(challenge, pawn, now, gameNow)
         stopOpeningWatch(state)
         log(("retrying opening stage; floor=%d; stage=%d; attempt=%d; pending=%s")
             :format(self.floor, stage, state.rebuilds, reason))
-        challenge:resetPalaceOpening({ attempt = state.rebuilds, members = failedMembers })
+        local points = challenge.palaceOpeningPoints
+        state.rejectedPoints = state.rejectedPoints or {}
+        for slot in pairs(failedMembers) do
+            local point = points and points[slot]
+            if point then
+                local rejected = state.rejectedPoints[slot] or {}
+                rejected[#rejected + 1] = point
+                state.rejectedPoints[slot] = rejected
+            end
+        end
+        challenge:resetPalaceOpening({ attempt = state.rebuilds, members = failedMembers, points = points,
+            rejectedPoints = state.rejectedPoints })
     elseif elapsed >= OPENING_RETRY_AFTER and not state.slow then
         state.slow = true
         state.notice = "当前层接战仍在恢复，可从系统菜单离开浊梦"

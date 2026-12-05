@@ -81,6 +81,11 @@ function Get-PbzMoveRole([string] $Path, [string] $JournalRun) {
         if ($full -ieq (Join-Path $JournalRun "LoaderBridgesBefore/$id/main.js")) { return 'bridge-backup:' + $id }
         if ($full -ieq (Join-Path $work "LoaderBridges/$id/main.js")) { return 'bridge-stage:' + $id }
     }
+    foreach ($relative in $pbzBundledLoaderFiles) {
+        if ($full -ieq (Join-Path $platform $relative)) { return 'loader:' + $relative }
+        if ($full -ieq (Join-Path $JournalRun ('LoaderBefore/' + $relative))) { return 'loader-backup:' + $relative }
+        if ($full -ieq (Join-Path $work ('Loader/' + $relative))) { return 'loader-stage:' + $relative }
+    }
     Stop-PbzInstall 'RECOVERY_UNSAFE' '恢复记录包含无法核对的路径。请保留备份并导出诊断。'
 }
 
@@ -98,6 +103,10 @@ function Assert-PbzJournalMove([string] $From, [string] $To, [string] $JournalRu
     if ($targetRole.StartsWith('map:') -and $sourceRole -ceq ('map-stage:' + $targetRole.Substring(4))) { return }
     if ($sourceRole.StartsWith('bridge:') -and $targetRole -ceq ('bridge-backup:' + $sourceRole.Substring(7))) { return }
     if ($targetRole.StartsWith('bridge:') -and $sourceRole -ceq ('bridge-stage:' + $targetRole.Substring(7))) { return }
+    if ($sourceRole.StartsWith('loader:') -and $targetRole -ceq ('loader-backup:' + $sourceRole.Substring(7))) { return }
+    if ($targetRole.StartsWith('loader:') -and $sourceRole -ceq ('loader-stage:' + $targetRole.Substring(7))) { return }
+    if ($sourceRole -ceq 'proxy' -and $targetRole -ceq 'loader-backup:dwmapi.dll') { return }
+    if ($targetRole -ceq 'proxy' -and $sourceRole -ceq 'loader-stage:dwmapi.dll') { return }
     Stop-PbzInstall 'RECOVERY_UNSAFE' '恢复记录包含不受支持的文件移动。请保留备份并导出诊断。'
 }
 
@@ -121,7 +130,7 @@ function Get-PbzJournalBackup([string] $Target, [string] $JournalRun) {
 }
 
 function Assert-PbzJournalDirectory([string] $Path) {
-    $allowed = @($preferences, (Join-Path $stateRoot 'ArenaData'), $profile,
+    $allowed = @($preferences, (Join-Path $stateRoot 'ArenaData'), $profile, $active,
         (Join-Path $profile 'ChallengeReports'), (Join-Path $active 'Mods'),
         (Join-Path $installRoot 'ProjectPBZ/Content'), (Join-Path $installRoot 'ProjectPBZ/Content/Paks'),
         (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods'),
@@ -132,6 +141,7 @@ function Assert-PbzJournalDirectory([string] $Path) {
         (Join-Path $installRoot 'ProjectPBZ/Content/Paks/~mods/PBZArenaStatusHud'),
         (Join-Path $installRoot 'ProjectPBZ/PBZModLoader/mods'))
     foreach ($id in $pbzLoaderBridgeIds) { $allowed += Join-Path $installRoot "ProjectPBZ/PBZModLoader/mods/$id" }
+    foreach ($folder in @('UE4SS_Signatures','Mods/shared','Mods/shared/UEHelpers')) { $allowed += Join-Path $active $folder }
     if ([IO.Path]::GetFullPath($Path) -notin @($allowed | ForEach-Object { [IO.Path]::GetFullPath($_) })) {
         Stop-PbzInstall 'RECOVERY_UNSAFE' '恢复记录包含不受支持的目录。请保留备份并导出诊断。'
     }

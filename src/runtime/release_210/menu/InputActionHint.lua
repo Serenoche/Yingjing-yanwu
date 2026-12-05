@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 -- Display an authored CommonUI action without binding a second input handler.
 local Hint = {}
 local WIDGET_LIBRARY = "/Script/UMG.Default__WidgetBlueprintLibrary"
@@ -20,7 +21,7 @@ local function asset(path)
 end
 
 function Hint.setText(prompt, text)
-    local label = FText(text)
+    local label = Locale.ftext(text)
     prompt.DisplayText = label
     prompt.RichText:SetPBZFormatText(label)
 end

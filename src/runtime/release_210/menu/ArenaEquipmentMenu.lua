@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local CombatSpawn = require("CombatSpawn")
 local Enhancement = require("WeaponEnhancement")
 local Soul = require("WeaponSoul")
@@ -67,7 +68,7 @@ local function setHint(session, label)
     if label == session.label or not valid(hint) then return end
     session.label = label
     hint:SetVisibility(label and 3 or 1)
-    if label then hint:SetText(FText(label)) end
+    if label then hint:SetText(Locale.ftext(label)) end
 end
 
 local function addHint(session)
@@ -310,7 +311,7 @@ local function updateSession(session)
     local state, reason, level = Soul.status(session.backpack, id, isMain)
     local key = hintKey(session)
     local action = state == nil and (reason or "此武器无法切换铸魂")
-        or ("长按 %s  %s铸魂"):format(key, state and "关闭" or "开启")
+        or Locale.format("长按 %s  %s铸魂", Locale.text(key), Locale.text(state and "关闭" or "开启"))
     local eligibility = state == nil and action or "可切换"
     if session.lastEligibility ~= eligibility then
         session.lastEligibility = eligibility

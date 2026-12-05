@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 -- Reuse the game's setting visuals without constructing a GameSetting row or
 -- assigning any GameSetting/Registry/data source. Input stays in ParameterForm.
 local Assets = require("CombatSpawn")
@@ -95,7 +96,7 @@ function Style.row(context, controller, tree, label)
     line:SetVisibility(4)
     checked(background.Content, "原生设置背景缺少 Content 插槽"):SetContent(line)
     local name = locText(tree, true)
-    name:SetText(FText(label))
+    name:SetText(Locale.ftext(label))
     add(line, box(tree, name, 240))
     local decrease, decreaseGlow = arrow(context, controller, tree, true)
     add(line, decrease)
@@ -123,7 +124,7 @@ function Style.row(context, controller, tree, label)
         self.logicalSelected = selected == true
         selected = self.gamepad and self.logicalSelected
         if self.lastValue ~= content then
-            self.value:SetText(FText(content))
+            self.value:SetText(Locale.ftext(content))
             self.lastValue = content
         end
         -- Text is the BP's cached cast of MyText, initialized by Construct.
@@ -174,7 +175,7 @@ end
 
 function Style.text(tree, value, heading, size)
     local widget = locText(tree, heading == true)
-    widget:SetText(FText(value or ""))
+    widget:SetText(Locale.ftext(value or ""))
     -- Standalone page labels use their complete layout width. Automatic
     -- wrapping can hide the last character in a one-line Canvas slot.
     -- Explicit newlines (missing-art text) are still retained.
@@ -189,7 +190,7 @@ function Style.button(context, controller, tree, label)
     button.bCanPlaySound = false
     local overlay = buttonOverlay(button)
     local caption = locText(tree, true)
-    caption:SetText(FText(label or ""))
+    caption:SetText(Locale.ftext(label or ""))
     caption:SetJustification(1)
     local slot = checked(overlay:AddChildToOverlay(caption), "无法挂载全屏菜单按钮")
     slot:SetHorizontalAlignment(0); slot:SetVerticalAlignment(2)

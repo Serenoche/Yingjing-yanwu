@@ -1,5 +1,39 @@
 ﻿# Shared-runtime operations deliberately never own or replace the UE4SS root.
 # These functions run in the existing installer scope and reuse its save checks.
+$pbzBundledCoreHash = '3843d81a8280096b0de3c750eebf15507e374c250dc551cbf07e7be7acc1e2ba'
+$pbzLegacyCoreHash = 'e1fb9a7e1d868afef6a091c2012e711c3ec47f05d100ba37f9631a4f75f31df2'
+$pbzBundledLoaderFiles = @('dwmapi.dll', 'ue4ss/UE4SS.dll', 'ue4ss/LICENSE', 'ue4ss/UE4SS-settings.ini',
+    'ue4ss/MemberVariableLayout.ini', 'ue4ss/UE4SS_Signatures/GNatives.lua', 'ue4ss/UE4SS_Signatures/GUObjectArray.lua',
+    'ue4ss/Mods/shared/UEHelpers/UEHelpers.lua', 'ue4ss/Mods/mods.txt')
+$pbzAlternateLoaderFiles = @('dinput8.dll', 'winmm.dll', 'version.dll', 'dxgi.dll', 'UE4SS.dll')
+
+function Get-PbzLoaderVersion([string] $Hash, [string] $Path) {
+    if ($Hash -ceq $pbzBundledCoreHash) { return '4.0.0' }
+    if ($Hash -ceq $pbzLegacyCoreHash) { return '3.0.1' }
+    if (!$Hash) { return '未检测到' }
+    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    foreach ($value in @($version.ProductVersion, $version.FileVersion)) {
+        if ($value -match '^v?[1-9]\d*\.\d+\.\d+(?:[.\w +#-]{0,45})$') { return $value }
+    }
+    $logPath = Join-Path (Split-Path -Parent $Path) 'UE4SS.log'
+    if (Test-Path -LiteralPath $logPath -PathType Leaf) {
+        $logItem = Get-Item -LiteralPath $logPath -Force
+        if (!($logItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            try {
+                $inputLog = [IO.File]::OpenRead($logPath)
+                try {
+                    $buffer = New-Object byte[] 65536
+                    $size = $inputLog.Read($buffer, 0, $buffer.Length)
+                    $banner = [Text.Encoding]::UTF8.GetString($buffer, 0, $size)
+                    if ($banner -match '(?im)\bUE4SS v(\d+\.\d+\.\d+(?:[ \t]+(?:PreRelease|Beta|Alpha)(?:[ \t]+#\d+)*)*)\b') {
+                        return ($Matches[1] + '（上次启动日志，当前 DLL 版本未知）')
+                    }
+                } finally { $inputLog.Dispose() }
+            } catch { }
+        }
+    }
+    return '版本未知'
+}
 function Test-PbzSharedRuntime($Prior) {
     if (Test-Path -LiteralPath $active -PathType Leaf) {
         Stop-PbzInstall 'LOADER_CONFLICT' 'UE4SS 的安装目录被同名文件占用。请在原 MOD 管理器中还原前置，或把这个同名文件移出游戏目录后重新检查。' $active
@@ -54,29 +88,40 @@ function Assert-PbzSharedCore([string] $Path) {
     } finally { $stream.Dispose() }
 }
 
-function Get-PbzSharedDependencies {
+function Get-PbzSharedDependencies([switch] $ForBundled) {
     $core = Join-Path $active 'UE4SS.dll'
-    if (!(Test-Path -LiteralPath $core -PathType Leaf)) {
+    if (!$ForBundled -and !(Test-Path -LiteralPath $core -PathType Leaf)) {
         Stop-PbzInstall 'LOADER_CONFLICT' '现有 UE4SS 缺少核心文件，无法复用。请用原 MOD 管理器修复 UE4SS，确认游戏能启动后再点「检查安装」。' $core
     }
-    Assert-OrdinaryPath $core
-    try { Assert-PbzSharedCore $core } catch {
-        $issue = Get-PbzInstallError $_
-        if ($issue.code -ne 'CHECK_FAILED') { throw }
-        Stop-PbzInstall 'LOADER_CONFLICT' '现有 UE4SS 核心已损坏，或不是 64 位版本。请用原 MOD 管理器重新安装适配游戏的 64 位 UE4SS，再检查。' $core
+    if (!$ForBundled) {
+        Assert-OrdinaryPath $core
+        try { Assert-PbzSharedCore $core } catch {
+            $issue = Get-PbzInstallError $_
+            if ($issue.code -ne 'CHECK_FAILED') { throw }
+            Stop-PbzInstall 'LOADER_CONFLICT' '现有 UE4SS 核心已损坏，或不是 64 位版本。请用原 MOD 管理器重新安装适配游戏的 64 位 UE4SS，再检查。' $core
+        }
     }
     # Existing loaders are retained rather than forced to match our bundled
     # build. Optional signatures/helpers may differ or be absent legitimately.
     # Every observed dependency, including missing entries, remains snapshotted.
-    $observed = @('dwmapi.dll','dinput8.dll','winmm.dll','version.dll','dxgi.dll','UE4SS.dll',
-        'ue4ss/UE4SS.dll','ue4ss/MemberVariableLayout.ini',
-        'ue4ss/UE4SS_Signatures/GNatives.lua','ue4ss/UE4SS_Signatures/GUObjectArray.lua',
-        'ue4ss/Mods/shared/UEHelpers/UEHelpers.lua')
+    $observed = @($pbzBundledLoaderFiles + $pbzAlternateLoaderFiles | Where-Object {
+        $_ -notin @('ue4ss/UE4SS-settings.ini','ue4ss/Mods/mods.txt','ue4ss/LICENSE') -or $ForBundled
+    })
     $snapshots = @{}
     foreach ($relative in $observed) {
         $file = Join-Path $platform $relative
         if (Test-Path -LiteralPath $file) { $snapshots[$relative] = Get-Hash $file }
         else { $snapshots[$relative] = $null }
+    }
+    # The official 4.0.0 archive was published before the PBZ configuration.
+    $official400 = $snapshots['ue4ss/UE4SS.dll'] -ceq $pbzBundledCoreHash
+    if ($official400 -and !$ForBundled) {
+        foreach ($relative in @('ue4ss/MemberVariableLayout.ini', 'ue4ss/UE4SS_Signatures/GNatives.lua',
+                'ue4ss/UE4SS_Signatures/GUObjectArray.lua')) {
+            if (!$snapshots[$relative]) {
+                Stop-PbzInstall 'LOADER_CONFLICT' '现有 UE4SS 4.0.0 缺少《影之刃零》专用配置。请用原 MOD 管理器补齐该游戏的配置，再点「检查安装」。' (Join-Path $platform $relative)
+            }
+        }
     }
     $settings = Join-Path $active 'UE4SS-settings.ini'
     $section = ''; $values = @{}
@@ -100,8 +145,8 @@ function Get-PbzSharedDependencies {
             }
         }
     }
-    if ($reloadAmbiguous -or $values['General/EnableHotReloadSystem'] -ne '0' -or
-        ($values['General/EnableAutoReloadingLuaMods'] -and $values['General/EnableAutoReloadingLuaMods'] -ne '0')) {
+    if (!$ForBundled -and ($reloadAmbiguous -or $values['General/EnableHotReloadSystem'] -ne '0' -or
+        ($values['General/EnableAutoReloadingLuaMods'] -and $values['General/EnableAutoReloadingLuaMods'] -ne '0'))) {
         Stop-PbzInstall 'LOADER_CONFLICT' '无法确认 UE4SS 已关闭热重载。请在原 MOD 管理器关闭热重载和 Lua 自动重载。如果是手动配置，请在 ue4ss/UE4SS-settings.ini 的 [General] 下将 EnableHotReloadSystem 设为 0，已有的 EnableAutoReloadingLuaMods 照样设为 0，再检查。' $settings
     }
     foreach ($relative in @('ue4ss/UE4SS-settings.ini','ue4ss/Mods/mods.txt','ue4ss/Mods/mods.json')) {
@@ -109,10 +154,12 @@ function Get-PbzSharedDependencies {
         if (Test-Path -LiteralPath $file) {
             $snapshots[$relative] = Get-Hash $file
             $contents = [IO.File]::ReadAllText($file)
-            if ($relative.EndsWith('mods.txt') -and $contents -match '(?im)^\s*PBZTestArena\s*:\s*0\b') {
+            if (!$ForBundled -and $relative.EndsWith('mods.txt') -and $contents -match '(?im)^\s*PBZTestArena\s*:\s*0\b') {
                 Stop-PbzInstall 'MOD_DISABLED' '现有 UE4SS 禁用了影境演武。请在原 MOD 管理器启用 PBZTestArena。如果是手动管理，请把 ue4ss/Mods/mods.txt 里的相应一行改成 PBZTestArena : 1，再检查。' $file
             }
-            if ($relative.EndsWith('mods.json')) {
+            # Official 4.0.0 starts mods from mods.txt or enabled.txt. Keep
+            # tracking the old JSON file, which another manager may still own.
+            if ($relative.EndsWith('mods.json') -and !$official400 -and !$ForBundled) {
                 try {
                     if (!$contents.TrimStart().StartsWith('[')) { throw 'The MOD control list must be an array.' }
                     $decoded = $contents | ConvertFrom-Json
@@ -133,6 +180,56 @@ function Get-PbzSharedDependencies {
         } else { $snapshots[$relative] = $null }
     }
     return ,$snapshots
+}
+
+function Get-PbzBundledLoaderPlan {
+    $snapshots = Get-PbzSharedDependencies -ForBundled
+    foreach ($name in $pbzAlternateLoaderFiles) {
+        if (!$snapshots[$name]) { continue }
+        $path = Join-Path $platform $name
+        $isLoader = $name -eq 'UE4SS.dll' -or $snapshots[$name] -ceq $manifest.'dwmapi.dll'
+        if (!$isLoader -and (Get-Item -LiteralPath $path).Length -le 8388608) {
+            $isLoader = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path)).IndexOf('UE4SS', [StringComparison]::OrdinalIgnoreCase) -ge 0
+        }
+        if ($isLoader) { Stop-PbzInstall 'LOADER_CONFLICT' '检测到通过其他文件启动的 UE4SS。可保留现有前置，或先用原管理器还原该加载入口，再使用随包版本。' $path }
+    }
+    $files = [ordered]@{}
+    foreach ($name in $pbzBundledLoaderFiles) {
+        $target = Join-Path $platform $name
+        $hash = $manifest.$name
+        if (!$hash) { throw "Missing bundled UE4SS file: $name" }
+        $content = $null
+        if ($name -ceq 'ue4ss/Mods/mods.txt' -and $snapshots[$name]) {
+            $before = [IO.File]::ReadAllText($target)
+            $after = [regex]::Replace($before, '(?im)^([ \t]*PBZTestArena[ \t]*:[ \t]*)0\b', '${1}1')
+            if ($after -ceq $before) { continue }
+            $content = $after
+            $hash = Get-PbzTextHash $content
+        }
+        if ($hash -cne $snapshots[$name]) { $files[$name] = @{ Before=$snapshots[$name]; After=$hash; Content=$content } }
+    }
+    return @{ Dep=$snapshots; Files=$files }
+}
+
+function Set-PbzBundledLoader($Plan, [string] $Run) {
+    Assert-PbzSharedSnapshots $Plan.Dep
+    foreach ($name in $Plan.Files.Keys) {
+        $change = $Plan.Files[$name]
+        $target = Join-Path $platform $name
+        $stage = Join-Path (Get-PbzTransactionWork) ('Loader/' + $name)
+        if ($null -eq $change.Content) { Copy-NewFile (Join-Path $payload $name) $stage }
+        else { Write-NewText $stage $change.Content }
+        Assert-Hash $stage $change.After
+        New-PbzTransactionDirectory (Split-Path -Parent $target)
+        if ($change.Before) {
+            Assert-Hash $target $change.Before
+            $backup = Join-Path $Run ('LoaderBefore/' + $name)
+            Ensure-Directory (Split-Path -Parent $backup)
+            Move-PbzTransactionPath $target $backup
+        }
+        Move-PbzTransactionPath $stage $target
+        Assert-Hash $target $change.After
+    }
 }
 
 function Assert-PbzSharedSnapshots($Snapshots) {
@@ -190,7 +287,7 @@ function Assert-PbzSharedMod($Prior, [string] $ModDirectory, [switch] $ReplaceMo
     }
 }
 
-function Invoke-PbzSharedRuntime($Prior) {
+function Invoke-PbzSharedRuntime($Prior, $BundledPlan, [bool] $ExplicitExisting) {
     $mutex = New-Object Threading.Mutex($false,'Local\PBZTestArenaNativeSession')
     $held=$false; $run=$null
     $loaderBridges = $null
@@ -202,7 +299,7 @@ function Invoke-PbzSharedRuntime($Prior) {
         $script:pbzInstallerStage = 'receipt'
         $prior = Get-PreviousState -ForInstall:$Install
         $script:pbzInstallerStage = 'loader'
-        if (!(Test-PbzSharedRuntime $prior)) {
+        if (!(Test-PbzSharedRuntime $prior) -and !$ExplicitExisting) {
             Stop-PbzInstall 'LOADER_CONFLICT' '共享加载器在检查后发生变化，请重新检查。'
         }
         $maps = New-PbzMapTransaction $prior $mapPayload
@@ -210,10 +307,11 @@ function Invoke-PbzSharedRuntime($Prior) {
         if ($Install -and !$prior.installed) { Assert-PbzNoOtherInstallReceipt }
         if (Test-Path -LiteralPath $modDirectory) { Assert-PbzSharedMod $prior $modDirectory -ReplaceMod:$Install }
         elseif ($prior -and $prior.installed) {
-            Assert-PbzMissingRuntimeReceipt $prior $true
+            Assert-PbzMissingRuntimeReceipt $prior ($prior.version -eq 3)
         }
         if ($dependencies) { Assert-PbzSharedSnapshots $dependencies }
         Assert-PbzInstallAccess $true $maps $loaderBridges
+        if ($BundledPlan) { Assert-PbzBundledLoaderAccess $BundledPlan }
         $script:pbzInstallerStage = 'backup'
         $stamp=(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
         $operationName=if($Install){'SharedInstall'}else{'SharedUninstall'}
@@ -238,6 +336,7 @@ function Invoke-PbzSharedRuntime($Prior) {
         $script:pbzInstallerStage = 'commit'
         Set-PbzMapTransaction $maps $run
         Set-PbzLoaderBridgeTransaction $loaderBridges $run
+        if ($BundledPlan) { Set-PbzBundledLoader $BundledPlan $run }
         if(Test-Path -LiteralPath $modDirectory){
             Assert-PbzSharedMod $prior $modDirectory -ReplaceMod:$Install
             $movedMod=Join-Path $run 'RuntimeBefore';Assert-Contained $movedMod $run
@@ -247,12 +346,13 @@ function Invoke-PbzSharedRuntime($Prior) {
             New-PbzTransactionDirectory (Split-Path -Parent $modDirectory)
             Move-PbzTransactionPath $stage $modDirectory
             foreach($entry in $hashes.GetEnumerator()){Assert-Hash (Join-Path $platform $entry.Key) $entry.Value}
+            if ($BundledPlan) { $dependencies = Get-PbzSharedDependencies }
             Assert-PbzSharedSnapshots $dependencies
             $privateReceipt = Set-PbzPrivateSaveReceipt $prior
             $state=[ordered]@{version=3;owner=$owner;installKind='shared-v1';installed=$true;
                 installedAt=(Get-Date).ToUniversalTime().ToString('o');launcherRoot=$root;gameExe=$game;savePath=$save;
                 profile=$profile;userSid=$UserSid;privateManifestSha256=$privateReceipt;mapFlow=$checkpointFlow;runtimeHashes=$hashes;
-                sharedDependencies=$dependencies;mapHashes=$maps.Next;parkedCoreInputs=$maps.Parked;loaderBridgeHashes=$loaderBridges.Next;backup=$run;loaderRetained=$true;otherModsRetained=$true}
+                sharedDependencies=$dependencies;mapHashes=$maps.Next;parkedCoreInputs=$maps.Parked;loaderBridgeHashes=$loaderBridges.Next;backup=$run;loaderRetained=!$BundledPlan;otherModsRetained=$true}
         }else{
             $state=[ordered]@{version=3;owner=$owner;installKind='shared-v1';installed=$false;
                 uninstalledAt=(Get-Date).ToUniversalTime().ToString('o');privateManifestSha256=$prior.privateManifestSha256;
@@ -261,9 +361,10 @@ function Invoke-PbzSharedRuntime($Prior) {
         Write-PbzTransactionText $statePath ($state | ConvertTo-Json -Depth 8)
         Assert-Hash $save $beforeHash
         Write-NewText (Join-Path $run 'Result.json') (([ordered]@{success=$true;operation=$operationName;installKind='shared-v1';
-            sourceSha256=$beforeHash;outputSha256=$beforeHash;loaderRetained=$true;otherModsRetained=$true;gameStarted=$false}) | ConvertTo-Json)
+            sourceSha256=$beforeHash;outputSha256=$beforeHash;loaderRetained=!$BundledPlan;otherModsRetained=$true;gameStarted=$false}) | ConvertTo-Json)
         Complete-PbzTransaction 'TransactionComplete.json'
-        Write-Output ($operationName+' completed. Existing UE4SS, configuration and other MODs retained. No game started.')
+        Write-Output ($operationName + $(if ($BundledPlan) { ' completed with bundled UE4SS and backed-up loader files.' }
+            else { ' completed with existing UE4SS.' }) + ' Other MODs retained. No game started.')
     } catch {
         $failure = $_
         Set-PbzTransactionFailure $failure $run

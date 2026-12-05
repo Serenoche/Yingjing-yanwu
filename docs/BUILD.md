@@ -106,6 +106,10 @@ python tools/assemble_checkpoint_210.py --base "local-inputs/YingjingYanwu-2.0.3
   --stage build/checkpoint-210 --native build/checkpoint --installer build/installer --output dist/yingjing-yanwu-210
 ```
 
+内测组装默认读取 `RELEASE_PROFILE.json` 中的 `ue4ss.development`，正式组装使用 `--channel release` 和 `ue4ss.release`。2.2.2 两个通道均使用 UE4SS 4.0.0（`30afe5ff`）。将官方 `UE4SS_v4.0.0.zip` 放在 `local-inputs/`，或用 `--ue4ss-zip` 指定路径。组装器核对整个 ZIP 的 SHA-256，并从基础发行包校验并复制 PBZ 专用的字段布局、两份扫描签名和 MOD 启用文件。`BuildProvenance.json` 记录实际组装的版本。
+
+安装器可保留现有共用前置，实际加载器版本以该次 `UE4SS.log` 为准。
+
 原生组件装配参考版、旧 Steam 301524 和 Steam 304629 的存点解析接口，并编译自订压力组件。组装器核对组件与预设指纹，在 `CheckpointPayloadHashes.json` 记录 52 个可用槽、8 个保留槽和 52 图准入信息。Steam 304629 由只读检查工具核对原生接口，再核对该构建的两个地图索引。Epic 参考构建继续使用基础接口和参考地图索引检查。
 
 `python tools/build.py native --component pressure` 和 `--component path-identity` 可单独编译自订压力模块和目录联接校验模块。完整组装所需输入见 [本地构建输入](LOCAL_INPUTS.md)。

@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Screen = require("NativeScreen")
 local Art = require("ArtAssets")
 local Spawn = require("CombatSpawn")
@@ -55,7 +56,7 @@ local function displayText(screen, face, parent, text, size, color, x, y, width,
     font.FontObject, font.TypefaceFontName, font.Size = face, FName("Default"), size
     font.LetterSpacing = 0
     widget:SetFont(font)
-    widget:SetText(FText(text))
+    widget:SetText(Locale.ftext(text))
     widget:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 })
     widget:SetShadowColorAndOpacity(SHADOW)
     widget:SetShadowOffset(center and { X = 13, Y = 20 } or { X = 3, Y = 5 })
@@ -243,8 +244,11 @@ function View:mount(report, exitLabel)
     local heading = screen:panel(132, 57, 960, 260)
     displayText(screen, face, heading, "结算", 108, IVORY, 0, 0, 580, 170)
     brush(screen, heading, line, 4, 171, 640, 5, { R = .91, G = .57, B = .38, A = .94 })
-    local mode = report.blueprintTotal and "造梦" or "浊梦"
-    local subtitle = report.failure and (mode .. " · " .. report.failure) or mode
+    local mode = Locale.text("浊梦")
+    if report.blueprintTotal then
+        mode = Locale.isEnglish() and Locale.text("浊梦蓝图") or "造梦"
+    end
+    local subtitle = report.failure and (mode .. " · " .. Locale.text(report.failure)) or mode
     displayText(screen, face, heading, subtitle, 48, GOLD, 5, 184, 760, 76)
     self.heading = { widget = heading }
 
@@ -269,7 +273,9 @@ function View:mount(report, exitLabel)
         local panel = screen:panel(132, y, 960, height)
         brush(screen, panel, ink, 0, 0, 960, height, { R = 1, G = 1, B = 1, A = .86 })
         label(row[1], 37, textTop, 225, 54, 33, IVORY, panel)
-        local value = label(row[2], 275, textTop, 634, 54, 36, GOLD, panel, true)
+        local blueprintName = report.blueprintTotal and index == 3
+        local value = label(blueprintName and "" or row[2], 275, textTop, 634, 54, 36, GOLD, panel, true)
+        if blueprintName then value:SetText(FText(row[2])) end
         self.rows[index] = { widget = panel, value = { widget = value }, start = ROW_START + (index - 1) * ROW_SPACING }
     end
     if fullClear then
@@ -288,7 +294,7 @@ function View:mount(report, exitLabel)
     local grade = screen:panel(1152, 203, 676, 676)
     grade:SetRenderTransformPivot({ X = .5, Y = .5 })
     self.grade = grade
-    local texture = rankTexture(modal, report.rank)
+    local texture = not Locale.isEnglish() and rankTexture(modal, report.rank)
     if valid(texture) then
         brush(screen, grade, texture, 0, 0, 676, 676, PAINT)
     else

@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 -- Rendered on the active Dream Palace title canvas. All navigable controls use
 -- DreamPalaceUI.button and its native menu hit, focus, glow and sound paths.
 local Model = require("DreamBlueprintModel")
@@ -44,7 +45,7 @@ end
 local function back(v) v:go(Menu.back(v)) end
 local function message(v, s)
     if v.blueprintNotice then
-        v.blueprintNotice:SetText(FText(s))
+        v.blueprintNotice:SetText(Locale.ftext(s))
     else
         v.blueprintNotice = v.screen:text(s,130,870,1640,104,false,v.layer,25)
         v.blueprintNotice:SetAutoWrapText(true)
@@ -67,18 +68,19 @@ local function resetPosition(m)
 end
 local function name(id)
     local item = Model.byId[id]
-    return item and item.name or tostring(id)
+    return item and Locale.text(item.name) or tostring(id)
 end
 local function pressure(s)
-    if not s.pressure then return "原生" end
-    return (s.pressure.mode == "fixed" and "固定 " or "最低 ") .. s.pressure.value
+    if not s.pressure then return Locale.text("原生") end
+    return Locale.format(s.pressure.mode == "fixed" and "固定 %d" or "最低 %d", s.pressure.value)
 end
 local function recovery(s)
-    return s.recovery and (fmt(s.recovery.delay) .. " 秒后，每秒 " .. fmt(s.recovery.rate) .. "%") or "关闭"
+    return s.recovery and Locale.format("%s 秒后，每秒 %s%%", fmt(s.recovery.delay), fmt(s.recovery.rate))
+        or Locale.text("关闭")
 end
 local function combatDetails(s)
-    local p = Model.supportsPressure(s.id) and ("\n压力　"..pressure(s)) or ""
-    return p.."\n回气　"..recovery(s)
+    local p = Model.supportsPressure(s.id) and ("\n"..Locale.text("压力").."　"..pressure(s)) or ""
+    return p.."\n"..Locale.text("回气").."　"..recovery(s)
 end
 local function waveSummary(wave)
     local parts = {}
@@ -86,26 +88,27 @@ local function waveSummary(wave)
         local s = wave[i]
         parts[i] = name(s.id) .. " ×" .. fmt(s.qty)
     end
-    if #wave > 4 then parts[#parts+1] = "等 " .. #wave .. " 组" end
-    return table.concat(parts, "、")
+    if #wave > 4 then parts[#parts+1] = Locale.format("等 %d 组", #wave) end
+    return table.concat(parts, Locale.isEnglish() and ", " or "、")
 end
 local function location(m)
-    return "第 " .. fmt(m.floor) .. " 层　·　第 " .. m.wave .. " 波　·　第 " .. m.unit .. " 组"
+    return Locale.format("第 %s 层　·　第 %d 波　·　第 %d 组", fmt(m.floor), m.wave, m.unit)
 end
 local function markedLimit(f)
-    return f.limit > 0 and ("本层限时 " .. fmt(f.limit) .. " 秒") or "本层不限时"
+    return f.limit > 0 and Locale.format("本层限时 %s 秒", fmt(f.limit)) or Locale.text("本层不限时")
 end
 local function row(v, text, action, detail)
     local i = #v.options + 1
-    v:option(short(text, 26), 115, 178+(i-1)*69, 795, 60, action, true)
+    v:option(short(Locale.text(text), Locale.isEnglish() and 48 or 26), 115, 178+(i-1)*69, 795, 60, action, true)
     if detail then v.options[i].details = detail end
 end
-local function side(v, title, text)
+local function side(v, title, text, customName)
     v.bpTheme.inkPanel(v.screen, v.layer, 931, 176, 855, 660, .92)
-    v.screen:text(title, 980, 218, 759, 64, true, v.layer, 34)
+    local heading = v.screen:text(customName and "" or title, 980, 218, 759, 64, true, v.layer, 34)
+    if customName then heading:SetText(FText(title)) end
     local body = v.screen:text(text or "", 980, 304, 755, 472, false, v.layer, 27)
     body:SetAutoWrapText(true)
-    return function(value) body:SetText(FText(value)) end
+    return function(value) body:SetText(Locale.ftext(value)) end
 end
 local function checkLaunch(v, plan, resume)
     local ok, frozen = pcall(function()
@@ -117,8 +120,8 @@ local function checkLaunch(v, plan, resume)
         return bp
     end)
     if not ok then message(v, errorText(frozen)); return end
-    v:dialog((resume and "继续" or "从第 1 层开始") .. "挑战《" .. frozen.name .. "》？" ..
-        (not resume and "\n已有的本蓝图进度将从头计算。" or ""), {{
+    local question = Locale.format(resume and "继续挑战《%s》？" or "从第 1 层开始挑战《%s》？", frozen.name)
+    v:dialog(question .. (not resume and "\n" .. Locale.text("已有的本蓝图进度将从头计算。") or ""), {{
         "确定", function() v.start({mode="bloody-palace", palaceBlueprint=frozen, palaceResume=resume or nil}) end
     }})
 end
@@ -157,8 +160,8 @@ end
 local function editNumber(v, title, value, minimum, maximum, integer, set)
     local button = v.options[v.index].button
     local y = button.y
-    local range = maximum and (fmt(minimum) .. " 至 " .. fmt(maximum)) or (fmt(minimum) .. " 起")
-    local hint = "直接键入，Enter 保存，Esc 取消　·　" .. range .. (integer and "，整数" or "，可输入小数")
+    local range = maximum and Locale.format("%s 至 %s", fmt(minimum), fmt(maximum)) or Locale.format("%s 起", fmt(minimum))
+    local hint = Locale.format("直接键入，Enter 保存，Esc 取消　·　%s%s", range, Locale.text(integer and "，整数" or "，可输入小数"))
     -- An empty text buffer with the current value as its hint gives the first
     -- keystroke replacement semantics, including a leading minus or decimal.
     local box = v.screen:make("EditableTextBox")
@@ -210,9 +213,9 @@ function Menu.finishNumber(v, save)
                 and (underflow or rounded or not Model.supportsReal(n))
             if not n or n < edit.min or n == math.huge or (edit.max and n > edit.max)
                 or precisionError or (edit.integer and (fractional or n > 9007199254740991)) then
-                local problem = precisionError and "该数值超出种子可保存的精度"
-                    or ("请输入" .. edit.range .. (edit.integer and "的整数" or "的数值"))
-                edit.tip:SetText(FText(problem .. "　·　Enter 保存，Esc 取消"))
+                local problem = precisionError and Locale.text("该数值超出种子可保存的精度")
+                    or Locale.format(edit.integer and "请输入%s的整数" or "请输入%s的数值", edit.range)
+                edit.tip:SetText(FText(problem .. "　·　" .. Locale.text("Enter 保存，Esc 取消")))
                 edit.box:SetKeyboardFocus()
                 return false
             end
@@ -268,8 +271,8 @@ end
 local screens = {}
 function screens.home(v,m)
     v:header("造梦")
-    side(v,m.plan.name,"共 "..fmt(m.plan.total).." 层\n\n"..waveSummary(Model.floorAt(m.plan,1).waves[1])
-        .."\n\n在编辑器逐层编排同场敌人、波次、首领压力与敌方回气。")
+    side(v,m.plan.name,Locale.format("共 %s 层", fmt(m.plan.total)).."\n\n"..waveSummary(Model.floorAt(m.plan,1).waves[1])
+        .."\n\n"..Locale.text("在编辑器逐层编排同场敌人、波次、首领压力与敌方回气。"), true)
     row(v,"编排当前蓝图",function() page(v,"edit") end)
     row(v,"开始挑战",function() checkLaunch(v,m.plan,false) end)
     row(v,"继续上次进度",function() checkLaunch(v,m.plan,true) end)
@@ -289,34 +292,35 @@ end
 function screens.edit(v,m)
     v:header("蓝图编排")
     local f=Model.floorAt(m.plan,m.floor)
-    side(v,m.plan.name,"共 "..fmt(m.plan.total).." 层\n\n第 "..m.floor.." 层 · "..#f.waves.." 波\n"
-        ..markedLimit(f)..(f.rest and "　清层补给" or "").."\n\n"..waveSummary(f.waves[1]))
-    row(v,"挑战总层数　"..fmt(m.plan.total),function() resize(v) end)
-    row(v,"选择楼层　"..fmt(m.floor),function() chooseFloor(v,false) end)
-    row(v,"编排第 "..m.floor.." 层",function() page(v,"floor") end)
+    side(v,m.plan.name,Locale.format("共 %s 层", fmt(m.plan.total)).."\n\n"..Locale.format("第 %d 层 · %d 波",m.floor,#f.waves).."\n"
+        ..markedLimit(f)..(f.rest and "　"..Locale.text("清层补给") or "").."\n\n"..waveSummary(f.waves[1]), true)
+    row(v,Locale.text("挑战总层数").."　"..fmt(m.plan.total),function() resize(v) end)
+    row(v,Locale.text("选择楼层").."　"..fmt(m.floor),function() chooseFloor(v,false) end)
+    row(v,Locale.format("编排第 %d 层",m.floor),function() page(v,"floor") end)
     row(v,"修改蓝图名称",function() page(v,"name") end)
     row(v,"生成分享种子",function() writeSeed(v) end)
     row(v,"开始挑战",function() checkLaunch(v,m.plan,false) end)
 end
 function screens.floor(v,m)
     local f=Model.floorAt(m.plan,m.floor)
-    v:header("第 "..m.floor.." 层")
-    side(v,"楼层配置",markedLimit(f).."\n清层补给　"..(f.rest and "开启" or "关闭")..
-        "\n\n第 "..m.wave.." / "..#f.waves.." 波，同波同时登场。\n"..waveSummary(f.waves[m.wave]))
-    row(v,"楼层限时　"..fmt(f.limit).." 秒",function()
+    v:header(Locale.format("第 %d 层",m.floor))
+    local recoveryLabel = Locale.text("清层补给").."　"..Locale.text(f.rest and "开启" or "关闭")
+    side(v,"楼层配置",markedLimit(f).."\n"..recoveryLabel..
+        "\n\n"..Locale.format("第 %d / %d 波，同波同时登场。",m.wave,#f.waves).."\n"..waveSummary(f.waves[m.wave]))
+    row(v,Locale.format("楼层限时　%s 秒",fmt(f.limit)),function()
         editFloorValue(v,"本层限时 · 0 为不限时",f.limit,0,nil,false,function(x,n)x.limit=n end)
     end)
-    row(v,"清层补给　"..(f.rest and "开启" or "关闭"),function()
+    row(v,recoveryLabel,function()
         mutate(v,function(x)x.rest=not x.rest end);redraw(v)
     end)
-    row(v,"选择波次　第 "..m.wave.." / "..#f.waves.." 波",function()
+    row(v,Locale.text("选择波次").."　"..Locale.format("第 %d / %d 波",m.wave,#f.waves),function()
         editNumber(v,"选择波次",m.wave,1,#f.waves,true,function(n)m.wave,m.unit=n,1 end)
     end)
-    row(v,"编排第 "..m.wave.." 波",function() page(v,"wave") end)
+    row(v,Locale.format("编排第 %d 波",m.wave),function() page(v,"wave") end)
     row(v,"在本波后添加一波",function()
         mutate(v,function(x)m.wave=m.wave+1;table.insert(x.waves,m.wave,{Model.newSlot()});m.unit=1 end);page(v,"wave")
     end)
-    if #f.waves>1 then row(v,"移除第 "..m.wave.." 波",function()
+    if #f.waves>1 then row(v,Locale.format("移除第 %d 波",m.wave),function()
         mutate(v,function(x)table.remove(x.waves,m.wave);m.wave=math.min(m.wave,#x.waves);m.unit=1 end);redraw(v)
     end) end
     row(v,"跳至其他楼层",function() chooseFloor(v,false) end)
@@ -335,13 +339,13 @@ function screens.wave(v,m)
     local f=Model.floorAt(m.plan,m.floor)
     local wave=f.waves[m.wave]
     local s=wave[m.unit]
-    v:header("第 "..m.floor.." 层 · 第 "..m.wave.." 波")
-    side(v,"同时登场",waveSummary(wave).."\n\n第 "..m.unit.." / "..#wave.." 组　"..name(s.id)
+    v:header(Locale.format("第 %d 层 · 第 %d 波",m.floor,m.wave))
+    side(v,"同时登场",waveSummary(wave).."\n\n"..Locale.format("第 %d / %d 组",m.unit,#wave).."　"..name(s.id)
         .." ×"..fmt(s.qty)..combatDetails(s))
-    row(v,"选择敌人组　"..m.unit.." / "..#wave,function()
+    row(v,Locale.text("选择敌人组").."　"..m.unit.." / "..#wave,function()
         editNumber(v,"选择敌人组",m.unit,1,#wave,true,function(n)m.unit=n end)
     end)
-    row(v,"设置　"..name(s.id),function()page(v,"unit")end)
+    row(v,Locale.text("设置").."　"..name(s.id),function()page(v,"unit")end)
     row(v,"添加一组敌人",function()
         mutate(v,function(x)local w=x.waves[m.wave];w[#w+1]=Model.newSlot();m.unit=#w end)
         page(v,"unit")
@@ -353,25 +357,25 @@ end
 function screens.unit(v,m)
     local s=Model.floorAt(m.plan,m.floor).waves[m.wave][m.unit]
     v:header("敌人设置")
-    side(v,name(s.id),location(m).."\n数量　"..fmt(s.qty)..combatDetails(s)..
-        "\n\n敌方再次损失杀气时重新计算延迟。回气率为最大杀气的百分比，每战斗秒计算。")
+    side(v,name(s.id),location(m).."\n"..Locale.text("数量").."　"..fmt(s.qty)..combatDetails(s)..
+        "\n\n"..Locale.text("敌方再次损失杀气时重新计算延迟。回气率为最大杀气的百分比，每战斗秒计算。"))
     local function editSlot(fn) mutate(v,function(f)fn(f.waves[m.wave][m.unit]) end) end
-    row(v,"选择敌人　"..name(s.id),function()page(v,"kinds")end)
-    row(v,"数量　"..fmt(s.qty),function()
+    row(v,Locale.text("选择敌人").."　"..name(s.id),function()page(v,"kinds")end)
+    row(v,Locale.text("数量").."　"..fmt(s.qty),function()
         editNumber(v,"同组数量",s.qty,1,nil,true,function(n)editSlot(function(x)x.qty=n end)end)
     end)
     if Model.supportsPressure(s.id) then
-        row(v,"压力模式　"..pressure(s),function()page(v,"pressure")end)
-        if s.pressure then row(v,"压力值　"..s.pressure.value,function()
+        row(v,Locale.text("压力模式").."　"..pressure(s),function()page(v,"pressure")end)
+        if s.pressure then row(v,Locale.text("压力值").."　"..s.pressure.value,function()
             editNumber(v,"压力值",s.pressure.value,-100,100,true,function(n)editSlot(function(x)x.pressure.value=n end)end)
         end) end
     end
-    row(v,"脱压回气率　"..fmt(s.recovery and s.recovery.rate or 0).."% / 秒",function()
+    row(v,Locale.format("脱压回气率　%s%% / 秒",fmt(s.recovery and s.recovery.rate or 0)),function()
         editNumber(v,"脱压回气率（% / 秒）",s.recovery and s.recovery.rate or 0,0,nil,false,function(n)
             editSlot(function(x)x.recovery=n>0 and {delay=x.recovery and x.recovery.delay or 0,rate=n} or nil end)
         end)
     end)
-    if s.recovery then row(v,"回气延迟　"..fmt(s.recovery.delay).." 秒",function()
+    if s.recovery then row(v,Locale.format("回气延迟　%s 秒",fmt(s.recovery.delay)),function()
         editNumber(v,"回气延迟（秒）",s.recovery.delay,0,nil,false,function(n)editSlot(function(x)x.recovery.delay=n end)end)
     end) end
 end
@@ -401,7 +405,7 @@ function screens.catalog(v,m)
     for _,item in ipairs(Model.catalog) do if item.kind==m.kind then items[#items+1]=item end end
     local pages=math.max(1,math.ceil(#items/PAGE_SIZE))
     m.catalogPage=math.max(1,math.min(m.catalogPage,pages))
-    v:header(m.kind.." · 选择目标")
+    v:header(Locale.text(m.kind).." · "..Locale.text("选择目标"))
     local detail=side(v,"目标详情","")
     local first=(m.catalogPage-1)*PAGE_SIZE+1
     for i=first,math.min(first+PAGE_SIZE-1,#items) do
@@ -415,7 +419,7 @@ function screens.catalog(v,m)
                 s.id=item.id
             end)
             table.remove(m.stack);back(v)
-        end,function() detail(name(item.id).."\n\n"..m.kind.."　"..item.id) end)
+        end,function() detail(name(item.id).."\n\n"..Locale.text(m.kind).."　"..item.id) end)
     end
     if m.catalogPage>1 then row(v,"上一页",function()m.catalogPage=m.catalogPage-1;active(m).index=1;v:go("blueprint")end) end
     if m.catalogPage<pages then row(v,"下一页",function()m.catalogPage=m.catalogPage+1;active(m).index=1;v:go("blueprint")end) end
@@ -479,7 +483,7 @@ function screens.import(v,m)
     v:header("读取分享种子")
     side(v,"导入种子","在文字框中按 Ctrl+V 粘贴种子，然后选择「读取文字框」。也可将种子保存为下方的文本文件，选择「读取种子文件」。")
     field(v,m,"")
-    local path = v.screen:text("导入文件\n" .. Store.paths(v.path).import, 980, 593, 755, 207, false, v.layer, 22)
+    local path = v.screen:text(Locale.text("导入文件") .. "\n" .. Store.paths(v.path).import, 980, 593, 755, 207, false, v.layer, 22)
     path:SetAutoWrapText(true)
     row(v,"输入或粘贴种子",function()textFocus(v,m)end)
     row(v,"读取文字框",function()readSeed(v,true)end)
@@ -489,7 +493,7 @@ function screens.export(v,m)
     v:header("分享种子")
     side(v,"种子已生成","选择「选中种子文字框」，按 Ctrl+A、Ctrl+C 复制完整种子。也可以直接分享下方的导出文件。")
     field(v,m,m.exported or "",true)
-    local path = v.screen:text("导出文件\n" .. Store.paths(v.path).export, 980, 593, 755, 207, false, v.layer, 22)
+    local path = v.screen:text(Locale.text("导出文件") .. "\n" .. Store.paths(v.path).export, 980, 593, 755, 207, false, v.layer, 22)
     path:SetAutoWrapText(true)
     row(v,"选中种子文字框",function()textFocus(v,m)end)
     row(v,"返回",function()back(v)end)
@@ -500,13 +504,13 @@ function screens.preview(v,m)
     local wave=f.waves[m.previewWave]
     local s=wave[m.previewUnit]
     v:header("挑战预览")
-    side(v,p.name,"共 "..fmt(p.total).." 层　·　"..markedLimit(f)..(f.rest and "　清层补给" or "")..
-        "\n\n"..waveSummary(wave).."\n\n"..name(s.id).." ×"..fmt(s.qty)..combatDetails(s))
-    row(v,"预览楼层　"..m.previewFloor.." / "..fmt(p.total),function()chooseFloor(v,true)end)
-    row(v,"查看波次　"..m.previewWave.." / "..#f.waves,function()
+    side(v,p.name,Locale.format("共 %s 层",fmt(p.total)).."　·　"..markedLimit(f)..(f.rest and "　"..Locale.text("清层补给") or "")..
+        "\n\n"..waveSummary(wave).."\n\n"..name(s.id).." ×"..fmt(s.qty)..combatDetails(s), true)
+    row(v,Locale.text("预览楼层").."　"..m.previewFloor.." / "..fmt(p.total),function()chooseFloor(v,true)end)
+    row(v,Locale.text("查看波次").."　"..m.previewWave.." / "..#f.waves,function()
         editNumber(v,"查看波次",m.previewWave,1,#f.waves,true,function(n)m.previewWave,m.previewUnit=n,1 end)
     end)
-    row(v,"查看敌人组　"..m.previewUnit.." / "..#wave,function()
+    row(v,Locale.text("查看敌人组").."　"..m.previewUnit.." / "..#wave,function()
         editNumber(v,"查看敌人组",m.previewUnit,1,#wave,true,function(n)m.previewUnit=n end)
     end)
     row(v,"挑战这份蓝图",function()checkLaunch(v,p,false)end)

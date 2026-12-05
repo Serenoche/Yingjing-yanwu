@@ -8,6 +8,7 @@ Session.__index = Session
 local DUYAN = "BP_Monster_DuYanBoss"
 local SCAVENGER = "BP_Monster_Scavenger"
 local LEIDANG = "BP_Monster_LeiDang_P2"
+local YANRU = "BP_Monster_QiShu_Huo"
 local YUBI = "BP_Monster_YuBi"
 local DUYAN_ROOT = "/PBZCombatAsset/ActorData/Mobs/059_DuYan/"
 local YUBI_SNAP = "/PBZCombatAsset/ActorData/Mobs/YuBi/BP_YuBi_SnapPoint.BP_YuBi_SnapPoint_C"
@@ -17,6 +18,7 @@ local ACTORS = "/Script/SGameAI.Default__SGameAIFunctionLibrary"
 local POST = "/Script/Engine.PostProcessVolume"
 local SUBSYSTEMS = "/Script/Engine.Default__SubsystemBlueprintLibrary"
 local TARGETING = "/Script/SGameCombatSystem.TargetingWorldSubsystem"
+local WARP_LOCATION = "/Script/MotionWarping.MotionWarpingComponent:AddOrUpdateWarpTargetFromLocation"
 local ONE = { X = 1, Y = 1, Z = 1 }
 local FLAT = { Pitch = 0, Yaw = 0, Roll = 0 }
 
@@ -27,6 +29,12 @@ local duyanPattern = { {0,0}, {-1350,-1050}, {1350,-1050}, {1350,1050}, {-1350,1
 local postTags = { [SCAVENGER] = "Scavenger_P2_Post", [DUYAN] = "DuYanP2" }
 -- A clear patch of the night arena with room for the original wind ring.
 local yuBiNightCenter = { X = -192908, Y = -116699, Z = 4499908 }
+-- These two ground warps are followed by 300 cm and 160 cm of additive movement.
+local yanruWarps = {
+    snap = { montage = "LeiTing_Battle_QishuAssault_Air_Montage", travel = 300 },
+    eqs = { montage = "QiShu_Du_Skill_06_Montage", travel = 160 },
+}
+local YANRU_EDGE_CLEARANCE = 425
 
 local function valid(object)
     return object and type(object.IsValid) == "function" and object:IsValid()
@@ -105,7 +113,7 @@ end
 local function newSession(pawn, gameplay, world, created)
     return setmetatable({ pawn = pawn, world = world, gameplay = gameplay,
         math = required(MATH), actors = required(ACTORS), created = created or {},
-        borrowed = {}, posts = {}, leiDangSpawns = {} }, Session)
+        borrowed = {}, posts = {}, pendingSpawners = {} }, Session)
 end
 
 function Mechanics.prepareYuBiMarker(pawn, gameplay, world, point, created)
@@ -147,10 +155,11 @@ function Session:postProcess(id, center)
 end
 
 function Session:bind(actor, member, ground, facing)
-    if member.id ~= LEIDANG or not self.spawnerClass then return end
-    local point = Terrain.recoveryGround(self.pawn, self.system, self.scene, ground)
-        or self.leiDangGround
-    -- Both the native CA warp and its falling-rock projectiles read the spawner.
+    local yanru = member.id == YANRU and self.yanruActors
+    if not yanru and (member.id ~= LEIDANG or not self.leiDangGround) then return end
+    local point = yanru and self.yanruGround
+        or Terrain.recoveryGround(self.pawn, self.system, self.scene, ground) or self.leiDangGround
+    -- Lei Dang's warp and projectiles use the spawner. Yanru's air origin and reset EQS also use it.
     local origin = self:spawn(self.spawnerClass, point, facing, function(spawner)
         spawner.SpawnerID = spawner:GetFName()
         spawner.InitialSpawn, spawner.ShouldSpawn = false, false
@@ -159,24 +168,93 @@ function Session:bind(actor, member, ground, facing)
     end)
     origin.SpawnedAI = actor
     actor:OnSpawnFromSpawner(origin)
-    assert(same(actor:GetAISpawner(), origin), "雷当二阶段落点未完成原版绑定")
+    assert(same(actor:GetAISpawner(), origin), "首领落点未完成原版生成器绑定")
     origin:SetOwner(actor)
-    self.leiDangSpawns[actor:GetAddress()] = origin
+    self.pendingSpawners[actor:GetAddress()] = origin
+    if yanru then yanru[actor:GetAddress()] = { actor = actor, corrections = {} } end
 end
 
 function Session:finishBoss(actor)
     local address = actor:GetAddress()
-    local origin = self.leiDangSpawns[address]
+    local origin = self.pendingSpawners[address]
     if not origin then return end
-    assert(same(actor:GetAISpawner(), origin), "雷当二阶段生成后丢失回落点绑定")
+    assert(same(actor:GetAISpawner(), origin), "首领生成后丢失回落点绑定")
     -- BeginPlay defers target registration when it finds a BP_AISpawner.
     actor:CompleteSpawnAI_Event(actor)
-    self.leiDangSpawns[address] = nil
-    log("LeiDang P2 spawn callback completed scene=" .. self.scene.id)
+    self.pendingSpawners[address] = nil
+    log(("%s spawn callback completed scene=%s"):format(self.yanruActors and self.yanruActors[address]
+        and "Yanru" or "LeiDang P2", self.scene.id))
+end
+
+local function hasLandingClearance(scene, point, margin)
+    return Terrain.contains(point, scene.combatBoundary)
+        and Terrain.distanceToBoundarySquared(point, scene, true) >= margin^2
+end
+
+function Session:correctYanruWarp(component, name, point)
+    local kind = name:ToString():lower()
+    local rule = yanruWarps[kind]
+    if not rule or not valid(component) then return end
+    local actor = component:GetOwner()
+    if not SceneArena.actorIsInWorld(actor, self.world) then return end
+    local record = self.yanruActors[actor:GetAddress()]
+    if not record or not same(actor, record.actor) then return end
+    local montage, capsule = actor:GetCurrentMontage(), actor.CapsuleComponent
+    if not valid(montage) or montage:GetFName():ToString() ~= rule.montage or not valid(capsule) then return end
+
+    local margin = rule.travel + capsule:GetScaledCapsuleRadius() + 25
+    local scene, ignored = self.scene, { actor, self.pawn }
+    if hasLandingClearance(scene, point, margin) then
+        -- The dive can supply either a floor impact or a nav point plus capsule height.
+        local floor = Terrain.ground(self.pawn, self.system, scene, point, ignored)
+        if not floor and kind == "snap" then
+            floor = Terrain.ground(self.pawn, self.system, scene,
+                { X = point.X, Y = point.Y, Z = point.Z - capsule:GetScaledCapsuleHalfHeight() }, ignored)
+        end
+        if floor then
+            record.corrections[kind] = nil
+            return
+        end
+    end
+    local destination = record.corrections[kind]
+    if not destination then
+        local center = self.yanruGround
+        for index = 1, 4 do
+            local sample = { X = point.X + (center.X-point.X)*index/5, Y = point.Y + (center.Y-point.Y)*index/5,
+                Z = center.Z }
+            if hasLandingClearance(scene, sample, margin) then
+                destination = Terrain.recoveryGround(self.pawn, self.system, scene, sample, ignored)
+                if destination then break end
+            end
+        end
+        destination = destination or center
+        record.corrections[kind] = destination
+        log(("Yanru %s corrected scene=%s to %.0f,%.0f,%.0f"):format(kind, scene.id,
+            destination.X, destination.Y, destination.Z))
+    end
+    -- This matches the native location-only warp's rotation and avoids re-entering its hook.
+    component:AddOrUpdateWarpTargetFromLocationAndRotation(name, destination, FLAT)
+end
+
+function Session:watchYanru()
+    required(WARP_LOCATION)
+    self.yanruHook = { RegisterHook(WARP_LOCATION, function() end, function(context, name, point)
+        if not self.yanruHook then return end
+        local ok, reason = pcall(self.correctYanruWarp, self, context:get(), name:get(), point:get())
+        if not ok and reason ~= self.yanruHookError then
+            self.yanruHookError = reason
+            log("Yanru landing hook: " .. tostring(reason))
+        end
+    end) }
 end
 
 function Session:close()
     local failure
+    if self.yanruHook then
+        self.yanruActors = {}
+        local ok, reason = pcall(UnregisterHook, WARP_LOCATION, table.unpack(self.yanruHook))
+        if ok then self.yanruHook = nil else failure = reason end
+    end
     for index = #self.created, 1, -1 do
         local actor = self.created[index]
         if SceneArena.actorIsInWorld(actor, self.world) then
@@ -222,14 +300,15 @@ function Mechanics.closeFor(run)
     return false, tostring(reason)
 end
 
-function Mechanics.new(pawn, gameplay, system, scene, stage)
+function Mechanics.new(pawn, gameplay, system, scene, stage, yanruOnly)
     local members = {}
     for _, member in ipairs(stage.members) do
-        if scene.portableBossMechanics or member.id == YUBI then members[member.id] = true end
+        if not yanruOnly and (scene.portableBossMechanics or member.id == YUBI) then members[member.id] = true end
+        if member.id == YANRU and scene.combatBoundary then members[YANRU] = true end
     end
     -- The schoolyard has its own marker. Other selectable arenas include solo-only scenes.
     local yuBi = members[YUBI] and scene.edgeProtection and scene.id ~= "zhengdaodaying_yubi"
-    if not (yuBi or members[DUYAN] or members[SCAVENGER] or members[LEIDANG]) then return end
+    if not (yuBi or members[DUYAN] or members[SCAVENGER] or members[LEIDANG] or members[YANRU]) then return end
     local world = SceneArena.runtimeWorld(pawn)
     if not valid(world) then return nil, "等待首领场景机制所在世界" end
 
@@ -245,13 +324,23 @@ function Mechanics.new(pawn, gameplay, system, scene, stage)
         if not points then return nil, "等待独眼弓客的中心点和四个地眼落点" end
         points[1].Z = points[1].Z+105
     end
-    if members[LEIDANG] then
+    if members[LEIDANG] or members[YANRU] then
         local why
         spawnerClass, why = SpawnClass.resolve(SPAWNER)
         if not valid(spawnerClass) then return nil, why end
+    end
+    if members[LEIDANG] then
         local landing = Terrain.place(pawn, system, scene, { {0,0} }, scene.spawnPoints[1], 450)
         if not landing then return nil, "等待雷当二阶段的回落地面" end
         leiDangGround = landing[1]
+    end
+    local yanruGround
+    if members[YANRU] then
+        -- Reserve room for the capsule and the dive's 300 cm follow-through.
+        local landing = Terrain.place(pawn, system, scene, { {0,0} },
+            scene.chiLianUltimate and scene.chiLianUltimate.center or scene.spawnPoints[1], nil, nil, YANRU_EDGE_CLEARANCE)
+        if not landing then return nil, "等待炎茹的场内落脚地面" end
+        yanruGround = landing[1]
     end
     local yuBiClass, yuBiGround
     if yuBi then
@@ -267,6 +356,10 @@ function Mechanics.new(pawn, gameplay, system, scene, stage)
     session.scene, session.system = scene, system
     session.spawnerClass, session.leiDangGround = spawnerClass, leiDangGround
     local ok, why = pcall(function()
+        if yanruGround then
+            session.yanruGround, session.yanruActors = yanruGround, {}
+            session:watchYanru()
+        end
         for index, class in ipairs(classes) do session:marker(class, points[index], facing, index == 1) end
         if yuBiClass then session:yuBiMarker(yuBiClass, yuBiGround) end
     end)

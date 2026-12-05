@@ -248,4 +248,22 @@ back()
 store.saveDraft = writeDraft
 number("挑战总层数","4")
 assert(not v.blueprintNotice and draft.total==4)
+
+local locale = require("ArenaLocale")
+local language = "en-US"
+function StaticFindObject()
+    return { IsValid = function() return true end, GetCurrentLanguage = function() return language end }
+end
+assert(locale.refresh(true) == "en")
+v:go("blueprint")
+number("Total Floors","5")
+assert(draft.total==5 and draft.name=="共战试炼")
+hit("Edit Floor")
+number("Floor Time Limit","37")
+assert(draft.floors[v.session.blueprintEditor.floor].limit==37)
+assert(screen.details:find("Floor Limit: 37 sec",1,true))
+language = "zh-Hans"
+assert(locale.refresh(true) == "zh")
+v:go("blueprint")
+assert(screen.details:find("本层限时 37 秒",1,true))
 print("native blueprint inline input, validation, navigation and launch checks passed")

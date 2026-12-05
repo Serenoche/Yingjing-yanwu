@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Home = require("TitleHome")
 local Dream = require("DreamPalaceProfile")
 local Scene = require("SceneArena")
@@ -31,8 +32,9 @@ function Settlement:labels()
     if self.floorResult then
         local result = self.floorResult
         local floor = require("BloodyPalaceProgress").sourceFloor(result.floor)
-        return "通关" .. Timer.floorLabel(floor), ("本层奖励时间  %s\n本层耗时  %s\n本层时间  %s")
-            :format(Timer.format(result.reward, false), Timer.format(result.spent, false),
+        return Locale.format("通关%s", Timer.floorLabel(floor)),
+            Locale.format("本层奖励时间  %s\n本层耗时  %s\n本层时间  %s",
+                Timer.format(result.reward, false), Timer.format(result.spent, false),
                 Timer.format(result.reward - result.spent, false, true)), "继续"
     end
     if self.notice then return "", self.notice, "确定" end

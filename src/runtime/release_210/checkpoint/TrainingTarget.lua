@@ -1,4 +1,5 @@
 local Target = {}
+local Locale = require("ArenaLocale")
 local dummy = require("TrainingDummy").target
 local mobs = require("TrainingMobCatalog")
 local catalog = { dummy, table.unpack(mobs) }
@@ -25,6 +26,13 @@ local groupedRoles = {
 }
 local legacy = { id = "gold-mask", name = "金面人" }
 
+local function familyLabel(family)
+    if family == "鬼差" and Locale.isEnglish() then
+        return Locale.text("鬼差家族")
+    end
+    return Locale.text(family)
+end
+
 function Target.resolve(id)
     return byId[id]
 end
@@ -35,14 +43,16 @@ end
 
 function Target.summary(mob)
     if mob == legacy then return end
-    if mob == dummy then return "固定靶 · 锁血 · 伤害统计" end
-    return table.concat({ mob.rank == "elite" and rankLabels[3] or rankLabels[2], mob.role, mob.family }, " · ")
+    if mob == dummy then return Locale.text("固定靶 · 锁血 · 伤害统计") end
+    local rank = mob.rank == "elite" and rankLabels[3] or rankLabels[2]
+    return table.concat({ Locale.text(rank), Locale.text(mob.role), familyLabel(mob.family) }, " · ")
 end
 
 function Target.filters()
     local index = { rank = 1, role = 1, family = 1 }
     local function row(key, label, labels)
-        return { label = label, value = function() return labels[index[key]] end,
+        local display = key == "family" and familyLabel or Locale.text
+        return { label = label, value = function() return display(labels[index[key]]) end,
             change = function(delta) index[key] = (index[key] - 1 + delta) % #labels + 1 end }
     end
 

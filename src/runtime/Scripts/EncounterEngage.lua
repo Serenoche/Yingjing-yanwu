@@ -77,15 +77,36 @@ function Engage.openingStatus(actor, pawn)
     if actor:IsActorBeingDestroyed() then return { reason = "敌人已离场", gone = "destroying" } end
     local _, _, _, reason, controller, missingController = context(actor, pawn)
     return { ready = reason == nil, dead = reason == "already-dead", reason = reason,
-        controller = controller and controller:GetAddress(), missingController = missingController }
+        controller = controller and controller:GetAddress(), controllerActor = controller,
+        missingController = missingController }
 end
 
-function Engage.recoverOpeningController(actor, pawn)
+local function reattachController(actor, controller)
+    if not valid(controller) or controller:IsActorBeingDestroyed() then return false end
+    local world = controller:GetWorld()
+    if not valid(world) or world:GetAddress() ~= actor:GetWorld():GetAddress()
+        or valid(unwrapped(controller:K2_GetPawn())) then return false end
+    controller:Possess(actor)
+    return true
+end
+
+function Engage.recoverOpeningController(actor, pawn, previousController)
     local status = Engage.openingStatus(actor, pawn)
-    if status.missingController then
-        actor:SpawnDefaultController()
-        return Engage.openingStatus(actor, pawn)
+    if not status.missingController then return status end
+    if previousController then
+        local ok, attempted = pcall(reattachController, actor, previousController)
+        -- Read back even if the reflected call raised after modifying the pawn.
+        if not ok or attempted then
+            status = Engage.openingStatus(actor, pawn)
+            if not status.missingController then
+                status.recovery = "reattach"
+                return status
+            end
+        end
     end
+    actor:SpawnDefaultController()
+    status = Engage.openingStatus(actor, pawn)
+    status.recovery = "spawn-default"
     return status
 end
 

@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 -- Native CommonUI frontend. Save isolation and loading remain the caller's job.
 local Catalog = require("EncounterCatalog")
 local Profile = require("PlayerProfile")
@@ -239,7 +240,7 @@ end
 local function setButtons(session, labels, actions, manual, home)
     for index, button in ipairs(session.buttons) do
         local action = actions[index]
-        button:SetButtonText(FText(labels[index] or ""))
+        button:SetButtonText(Locale.ftext(labels[index] or ""))
         button:SetVisibility(action and 0 or 1)
         button:SetIsEnabled(action ~= nil)
         if manual or session.manualNavigation then
@@ -312,8 +313,8 @@ local function applyPage(session)
     if session.screen then session.screen:close(); session.screen = nil end
     local palacePage = page.mount ~= nil or (page.home and session.palacePath)
     if not palacePage then closePalaceScreen(session) end
-    session.title:SetText(FText(page.title))
-    session.description:SetText(FText(page.body))
+    session.title:SetText(Locale.ftext(page.title))
+    session.description:SetText(Locale.ftext(page.body))
     setButtons(session, page.labels, page.actions, palacePage or session.settlement ~= nil or page.firstEntry, page.home)
     if page.confirmationSound and not (session.settlement and session.settlement.floorResult) then useManualHoverSound(session) end
     if session.settlement or page.firstEntry then focusDialog(session, page.actions[2] and 2 or 1)
@@ -488,10 +489,10 @@ local function requestModal(session)
     assert(next(session.before) == nil, "请先关闭当前原版弹窗，再打开 MOD")
     session.deadline = os.time() + 4
     local descriptor = checked(required(DESCRIPTORS):CreateConfirmationOk(
-        session.menu, FText(session.page.title), FText(session.page.body)), "无法创建原版 MOD 弹窗描述")
+        session.menu, Locale.ftext(session.page.title), Locale.ftext(session.page.body)), "无法创建原版 MOD 弹窗描述")
     for index = 1, #session.page.labels do
         descriptor.ButtonActions[index] = {
-            Result = RESULTS[index], OptionalDisplayText = FText(session.page.labels[index]),
+            Result = RESULTS[index], OptionalDisplayText = Locale.ftext(session.page.labels[index]),
         }
     end
     session.request = checked(required(CONFIRMATION):ShowConfirmationCustom(session.menu, descriptor),
@@ -602,8 +603,8 @@ local function closePalaceDialog(session)
     local view = session.palaceView
     local layer = view and view.layer or session.homeLayer
     layer:SetVisibility(4)
-    session.title:SetText(FText(session.page.title))
-    session.description:SetText(FText(session.page.body))
+    session.title:SetText(Locale.ftext(session.page.title))
+    session.description:SetText(Locale.ftext(session.page.body))
     setButtons(session, session.page.labels, session.page.actions, true, session.page.home)
     if view then view:restoreFocus()
     else
@@ -627,8 +628,8 @@ local function showPalaceDialog(session, body, buttons, onCancel, confirmOnly)
     layer:SetVisibility(3)
     session.palaceScreen:showNativeDialog(true)
     if valid(session.tapZone) then session.tapZone:SetVisibility(3) end
-    session.title:SetText(FText(""))
-    session.description:SetText(FText(body))
+    session.title:SetText(Locale.ftext(""))
+    session.description:SetText(Locale.ftext(body))
     local labels, actions = {}, {}
     for index, item in ipairs(buttons) do labels[index], actions[index] = item[1], item[2] end
     if not confirmOnly then labels[count], actions[count] = "取消", cancel end
@@ -762,7 +763,7 @@ local function modValue(row, enabled)
     if row.kind == "loader" then
         local runtime = LOADER_STATUS[row.status] or "未知"
         if enabled == nil then return runtime end
-        return ("%s　·　下次 %s"):format(runtime, switchLabel(enabled))
+        return Locale.format("%s　·　下次 %s", Locale.text(runtime), Locale.text(switchLabel(enabled)))
     end
     return row.label or "未知"
 end
@@ -839,7 +840,7 @@ function ModFeatures:refresh()
             hint = row.protected and "演武本体 · 仅查看" or "仅查看"
         end
     end
-    self.notice:SetText(FText(hint or ""))
+    self.notice:SetText(Locale.ftext(hint or ""))
 end
 
 function ModFeatures:choose(enabled)
@@ -900,7 +901,7 @@ function ModFeatures:drawList(first)
         local styled = rowStyle.row(screen.modal, screen.controller, screen.tree, name)
         local labelBox = styled.label:GetParent()
         if valid(labelBox) then labelBox:SetWidthOverride(840) end
-        if fullName then styled.root:SetToolTipText(FText(fullName)) end
+        if fullName then styled.root:SetToolTipText(Locale.ftext(fullName)) end
         screen:place(styled.root, 122, y, 1676, 68, layer)
         if row.kind == "feature" or row.kind == "loader" then
             bindRowArrow(screen, styled.decrease, layer, function() self:select(index); self:choose(true) end)
@@ -1114,6 +1115,7 @@ local function openPage(session, show)
 end
 
 function Home.open(menu, controller, defaults, onStart, palacePath, preferences)
+    Locale.refresh(true)
     require("ArenaComponents").requireReady()
     checked(menu, "找不到原版标题菜单")
     checked(controller, "找不到标题菜单的本地控制器")
@@ -1144,6 +1146,7 @@ function Home.open(menu, controller, defaults, onStart, palacePath, preferences)
 end
 
 local function openArenaSetupInWorld(pawn, controller, flow, onChange, targetOnly, confirmLabel)
+    Locale.refresh(true)
     local world = checked(require("SceneArena").runtimeWorld(pawn), "演武目标界面场景未就绪")
     checked(controller, "找不到演武目标界面的本地控制器")
     local session = { menu = pawn, controller = controller, arenaWorld = world:GetAddress(), onStart = onChange,
@@ -1169,6 +1172,7 @@ function Home.openTrainingTarget(pawn, controller, mobId, onChange)
 end
 
 function Home.prompt(controller, settlement, onExit)
+    Locale.refresh(true)
     local world = checked(require("SceneArena").runtimeWorld(controller), "血宫界面场景未就绪")
     local session = { menu = controller, controller = controller, arenaWorld = world:GetAddress(),
         onStart = onExit, settlement = settlement,

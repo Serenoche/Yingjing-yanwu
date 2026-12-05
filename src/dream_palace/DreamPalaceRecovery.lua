@@ -3,6 +3,7 @@ Recovery.__index = Recovery
 local ROOT = "/Game/PBZDreamRecovery/"
 local EXEC = "/SGameExecution/GA/GA_ExecutionAbilityBase.GA_ExecutionAbilityBase_C:Play Execution"
 local LISTENER = "BP_PalaceImpactListener"
+local HOLD_EFFECT = "GE_PalaceHold"
 local TAKEN = ROOT..LISTENER.."."..LISTENER.."_C:PalaceImpact"
 local PERFECT = "/PBZDeflectSystem/Abilities/BP_PlayerPerfectDodge_Base.BP_PlayerPerfectDodge_Base_C:Do Perfect Dodge"
 local COUNTER = {
@@ -10,6 +11,7 @@ local COUNTER = {
     Hun_BieLiCanGou_Special_Defence_Attack_01_Montage=true,
 }
 local function valid(o) return o and type(o.IsValid)=="function" and o:IsValid() end
+local function classReady(cls) return valid(cls) and not cls:HasAnyFlags(0x08023600) end
 local function address(o) return valid(o) and o:GetAddress() end
 local function unwrap(o)
     if o and type(o.get)=="function" then return o:get() end
@@ -41,25 +43,24 @@ local function bindListener(owner,cls,identity)
 end
 function Recovery:load(name)
     local cls=self.classes[name]
-    if not valid(cls) or cls:HasAnyFlags(0x08023600) then
+    if not classReady(cls) then
         local path=ROOT..name.."."..name.."_C"
         local ref=self.system:Conv_SoftClassPathToSoftClassRef(self.system:MakeSoftClassPath(path))
         cls=self.system:LoadClassAsset_Blocking(ref)
-        assert(valid(cls) and not cls:HasAnyFlags(0x08023600) and cls:GetFName():ToString()==name.."_C","浊梦回气 PAK 未挂载 "..name)
+        assert(classReady(cls) and cls:GetFName():ToString()==name.."_C","浊梦回气 PAK 未挂载 "..name)
         self.classes[name]=cls
     end
     return cls
 end
-function Recovery:apply(owner,key,level)
-    local name="GE_Palace"..key
-    local h=owner.asc:BP_ApplyGameplayEffectToSelf(self:load(name),level,{})
-    assert(h and type(h.Handle)=="number" and h.Handle>=0,"浊梦回气效果施加失败 "..name)
+function Recovery:apply(owner,key,cls,level)
+    local h=owner.asc:BP_ApplyGameplayEffectToSelf(cls,level,{})
+    assert(h and type(h.Handle)=="number" and h.Handle>=0,"浊梦回气效果施加失败 GE_Palace"..key)
     local old=owner[key]
     owner[key]={Handle=h.Handle,bPassedFiltersAndWasExecuted=h.bPassedFiltersAndWasExecuted==true}
     if old then owner.asc:RemoveActiveGameplayEffect(old,-1) end
 end
 function Recovery:grace(owner)
-    if owner.delay>0 then self:apply(owner,"Grace",owner.delay) end
+    if owner.delay>0 then self:apply(owner,"Grace",self:load("GE_PalaceGrace"),owner.delay) end
 end
 local function art(ability)
     if not valid(ability) then return false end
@@ -83,7 +84,15 @@ function Recovery:performance(actor,ability,route)
     local playing=valid(ability) and address(ability:GetAvatarActorFromActorInfo())==self.player
         and self.lib:IsGameplayAbilityActive(ability)
     if not playing and not valid(montage) and route~="counter" then return end
-    if not owner.Hold then self:apply(owner,"Hold",1) end
+    if not owner.Hold then
+        local cls = self.classes[HOLD_EFFECT]
+        if classReady(cls) then
+            self:apply(owner,"Hold",cls,1)
+        else
+            -- A class collected between attacks can only be reloaded from the combat tick.
+            owner.pendingHold = true
+        end
+    end
     if playing then owner.abilities[ability:GetAddress()]=ability end
     if valid(montage) then owner.clip=montage end
     if route=="counter" or namedCounter then owner.followUntil=self.clock:GetTimeSeconds(self.pawn)+1 end
@@ -107,9 +116,9 @@ function Recovery:updatePerformance(id,owner,now)
     else owner.clip=nil end
     if playing then
         if owner.followUntil then owner.followUntil=now+1 end
-        if not owner.Hold then self:apply(owner,"Hold",1) end
+        if not owner.Hold then self:apply(owner,"Hold",self:load(HOLD_EFFECT),1) end
     else
-        if owner.Hold then
+        if owner.Hold or owner.pendingHold then
             self:grace(owner)
             release(owner,"Hold")
             if owner.followUntil then owner.followUntil=now+1 end
@@ -119,6 +128,7 @@ function Recovery:updatePerformance(id,owner,now)
             self.watching[id]=nil
         end
     end
+    owner.pendingHold = nil
 end
 function Recovery:tickPerformances(now)
     for id,owner in pairs(self.watching) do
@@ -126,6 +136,7 @@ function Recovery:tickPerformances(now)
         if not ok then
             self.watching[id]=nil
             owner.clip,owner.followUntil,owner.abilities=nil,nil,{}
+            owner.pendingHold = nil
             pcall(release,owner,"Hold")
             log("演出结束检测异常 "..tostring(why))
         end
@@ -182,15 +193,16 @@ function Recovery.start(pawn,targets,special,defense)
         self.system=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
         self.lib=StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
         self.clock=StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        if #targets > 0 then self:load(HOLD_EFFECT) end
         for _,target in ipairs(targets) do
             local actor=target.actor
             local id=assert(address(actor),"浊梦回气目标失效")
             assert(not self.owners[id] and valid(actor.AbilitySystemComponent) and address(actor:GetWorld())==address(pawn:GetWorld()),"浊梦回气目标归属异常")
             local owner={actor=actor,asc=actor.AbilitySystemComponent,delay=gameFloat(target.delay),abilities={}}
             self.owners[id]=owner
-            self:apply(owner,"Delay",owner.delay)
+            self:apply(owner,"Delay",self:load("GE_PalaceDelay"),owner.delay)
             self:grace(owner)
-            self:apply(owner,"Rate",gameFloat(target.rate))
+            self:apply(owner,"Rate",self:load("GE_PalaceRate"),gameFloat(target.rate))
         end
         if defense then
             self.defense=defense

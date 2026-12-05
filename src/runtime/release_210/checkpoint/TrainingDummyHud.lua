@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local StageScreen = require("StageScreen")
 
 local Hud = {}
@@ -53,12 +54,12 @@ local function mount(view, kind, resetKeyLabel)
     panel:SetContent(border)
     local body = make("VerticalBox", border)
     border:SetContent(body)
-    label(body, 18, TITLE):SetText(FText("木桩伤害"))
+    label(body, 18, TITLE):SetText(Locale.ftext("木桩伤害"))
     view.lines = {}
     for index = 1, 4 do view.lines[index] = label(body, 14, TEXT) end
     view.issue = label(body, 14, MUTED)
-    view.issue:SetText(FText("本轮有伤害读取失败"))
-    label(body, 14, MUTED):SetText(FText(resetKeyLabel .. "  清零"))
+    view.issue:SetText(Locale.ftext("本轮有伤害读取失败"))
+    label(body, 14, MUTED):SetText(FText(Locale.format("%s  清零", resetKeyLabel)))
 
     if kind == "CanvasPanel" then
         local slot = root:AddChildToCanvas(panel)
@@ -83,9 +84,9 @@ end
 
 local function refresh(view, stats)
     local lines = {
-        "最近伤害　" .. number(stats.last, true),
-        "累计伤害　" .. number(stats.total, true),
-        "命中次数　" .. number(stats.hits, false),
+        Locale.text("最近伤害") .. "　" .. number(stats.last, true),
+        Locale.text("累计伤害") .. "　" .. number(stats.total, true),
+        Locale.text("命中次数") .. "　" .. number(stats.hits, false),
         "DPS　" .. number(stats.dps, true),
     }
     for index, line in ipairs(lines) do

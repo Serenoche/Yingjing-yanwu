@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Portal = require("BloodyPalacePortal")
 local Xigu = require("XiguArena")
 local GateScene = {}
@@ -27,7 +28,7 @@ function GateScene:mountSkipButton()
     assert(button:AddToPlayerScreen(20), "无法显示原版跳过按钮")
     -- QuestEnter supplies the stock left-click and south face button glyphs.
     button:SetInputActionAndText(FName("QuestEnter"))
-    local label = FText("跳过")
+    local label = Locale.ftext("跳过")
     button.DisplayText = label
     button.RichText:SetPBZFormatText(label)
     button:SetAnchorsInViewport({ Minimum = { X = 1, Y = 1 }, Maximum = { X = 1, Y = 1 } })

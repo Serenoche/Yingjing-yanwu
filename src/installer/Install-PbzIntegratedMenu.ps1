@@ -10,7 +10,9 @@
     [string] $UserSid = '',
     [Alias('EpicAccount')][string] $AccountId = '',
     [string] $ExpectedGameExe = '',
-    [switch] $KeepExistingLoader
+    [switch] $KeepExistingLoader,
+    [ValidateSet('Default','Detect','Keep','Bundled')][string] $LoaderChoice = 'Default',
+    [ValidatePattern('^(?:|none|[a-f0-9]{64})$')][string] $ExpectedLoader = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,6 +26,7 @@ try {
 . (Join-Path $PSScriptRoot 'SharedRuntime.ps1')
 . (Join-Path $PSScriptRoot 'ArenaMaps.ps1')
 $script:pbzTransaction = $null
+$loaderChoiceInfo = $null
 $owner = '7d5ad307-d21c-47eb-9584-493443190984'
 $saveOwner = 'PBZTestArena.IntegratedMenu'
 $expectedGameHash = '4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423'
@@ -44,6 +47,10 @@ $legacyPrivatePath = Join-Path $integratedRoot 'PrivateSlots.json'
 $script:pbzInstallerStage = 'selection'
 if (@(@($Install,$Uninstall,$Repair,$Recover) | Where-Object { $_ }).Count -gt 1) {
     Stop-PbzInstall 'ACTION_REQUIRED' '请在安装器中只选择一项操作。'
+}
+if (($LoaderChoice -eq 'Detect' -and !$Preflight) -or ($LoaderChoice -in @('Keep','Bundled') -and !$Install) -or
+        ($KeepExistingLoader -and $LoaderChoice -ne 'Default')) {
+    Stop-PbzInstall 'ACTION_REQUIRED' '请先检查安装，再为安装操作选择一种 UE4SS 方式。'
 }
 if (!$GameExe -and $SteamRoot) { $GameExe = Join-Path $SteamRoot 'steamapps/common/PBZ/platform/steam/PBZ.exe' }
 if (!$GameExe) {
@@ -506,14 +513,50 @@ $prior = Get-PreviousState -ForInstall:(!$Uninstall -and !$Repair)
 if ($Uninstall -and $prior.installed) { $checkpointFlow = $prior.mapFlow }
 $script:pbzInstallerStage = 'loader'
 $shared = Test-PbzSharedRuntime $prior
+$explicitExisting = $false
+$bundledPlan = $null
+$dependencies = $null
 if ($asciiJunction -and $shared) {
     Stop-PbzInstall 'ALIAS_LOADER_CONFLICT' '英文联接兼容内测需要随包的 UE4SS。检测到其他 UE4SS，请保留现有前置并导出诊断。' $platform
 }
 if ($KeepExistingLoader -and !$shared -and !$Uninstall) {
     Stop-PbzInstall 'LOADER_CONFLICT' '原 UE4SS 在检查后发生变化。请重新点击「检查安装」，再选择安装方式。'
 }
+if ($LoaderChoice -ne 'Default') {
+    $core = Join-Path $active 'UE4SS.dll'
+    if (!(Test-Path -LiteralPath $core -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $platform 'UE4SS.dll') -PathType Leaf)) {
+        $core = Join-Path $platform 'UE4SS.dll'
+    }
+    $loaderHash = if (Test-Path -LiteralPath $core -PathType Leaf) { Get-Hash $core } else { 'none' }
+    if ($ExpectedLoader -and $loaderHash -cne $ExpectedLoader) {
+        Stop-PbzInstall 'LOADER_CONFLICT' '检查后 UE4SS 核心已变化。请重新点击「检查安装」，再选择安装方式。' $core
+    }
+    $existing = $shared -or $loaderHash -ne 'none' -or (Test-Path -LiteralPath $proxy -PathType Leaf)
+    if ($LoaderChoice -eq 'Detect') {
+        $version = if ($loaderHash -ceq 'none') { '未识别到核心文件' } else { Get-PbzLoaderVersion $loaderHash $core }
+        $packagedVersion = Get-PbzLoaderVersion $manifest.'ue4ss/UE4SS.dll' (Join-Path $payload 'ue4ss/UE4SS.dll')
+        $loaderChoiceInfo = [pscustomobject]@{ present=[bool]$existing; version=$version; bundledVersion=$packagedVersion;
+            hash=$loaderHash; keep=$false; bundled=$true; keepIssue=''; bundledIssue='' }
+        if ($existing -and !$asciiJunction) {
+            try { $dependencies = Get-PbzSharedDependencies; $loaderChoiceInfo.keep = $true }
+            catch { $keepFailure = $_; $loaderChoiceInfo.keepIssue = (Get-PbzInstallError $_).message }
+            try { $bundledPlan = Get-PbzBundledLoaderPlan }
+            catch { $loaderChoiceInfo.bundled = $false; $loaderChoiceInfo.bundledIssue = (Get-PbzInstallError $_).message }
+            if (!$loaderChoiceInfo.keep -and !$loaderChoiceInfo.bundled) { throw $keepFailure }
+            $shared = $true
+        }
+    } elseif ($LoaderChoice -eq 'Keep') {
+        if (!$existing -or $asciiJunction) { Stop-PbzInstall 'LOADER_CONFLICT' '当前没有可保留的 UE4SS，请重新检查安装。' }
+        $shared = $true
+        $explicitExisting = $true
+    } elseif ($existing -and !$asciiJunction) {
+        $bundledPlan = Get-PbzBundledLoaderPlan
+        $shared = $true
+        $explicitExisting = $true
+    }
+}
 $missing = $prior -and $prior.installed -and !(Test-Path -LiteralPath $modDirectory)
-if ($missing) { Assert-PbzMissingRuntimeReceipt $prior $shared }
+if ($missing) { Assert-PbzMissingRuntimeReceipt $prior ($prior.version -eq 3) }
 if (!$Uninstall -and !$prior.installed) {
     Assert-PbzNoOtherInstallReceipt
 }
@@ -528,17 +571,22 @@ if ($Uninstall -and !$missing) {
 }
 if ($shared) {
     if (!$missing -and (Test-Path -LiteralPath $modDirectory)) { Assert-PbzSharedMod $prior $modDirectory -ReplaceMod:(!$Uninstall) }
-    if (!$Uninstall) {
+    if (!$Uninstall -and !$bundledPlan -and !$dependencies) {
         if ((Test-Path -LiteralPath $proxy -PathType Leaf) -and
                 !(Test-Path -LiteralPath (Join-Path $active 'UE4SS.dll') -PathType Leaf)) {
             Stop-PbzInstall 'LOADER_ORPHAN' '发现 dwmapi.dll，但 UE4SS 核心缺失。请用原 MOD 管理器修复前置，再点「检查安装」。如果找不到原管理器，请导出诊断。' $proxy
         }
         $dependencies = Get-PbzSharedDependencies
     }
+    if ($explicitExisting -and $ExpectedLoader) {
+        $observed = if ($bundledPlan) { $bundledPlan.Dep } else { $dependencies }
+        $snapshotHash = if ($observed['ue4ss/UE4SS.dll']) { $observed['ue4ss/UE4SS.dll'] } else { 'none' }
+        if ($snapshotHash -cne $ExpectedLoader) { Stop-PbzInstall 'LOADER_CONFLICT' '检查后 UE4SS 核心已变化。请重新检查安装。' }
+    }
 } else {
     Assert-PreviousRuntime $prior -AllowMissingMod:$missing -ReplaceMod:(!$Uninstall)
 }
-if ($runtimeOnly -and !$Uninstall) {
+if ($runtimeOnly -and !$Uninstall -and !$explicitExisting) {
     if ($Preflight) {
         $accessNote = Test-PbzPreflightAccess $true $null $null
         return New-PbzPreflight 'runtime_missing' 'Repair' ('已核对原账号的安装登记。可修复演武目录，也可清理残留并保留进度。' + $accessNote)
@@ -561,6 +609,7 @@ if ($Preflight) {
     }
     if ($shared) {
         $state = if ($prior.installed) { 'installed' } else { 'ready' }
+        if ($loaderChoiceInfo) { return New-PbzPreflight $state 'Install' ('请选择要使用的 UE4SS 版本。使用随包版本时会备份被替换的文件。' + $accessNote) }
         return New-PbzPreflight $state 'Install' ('可以沿用现有 UE4SS。点击「仅覆盖演武 MOD」，安装器会先备份旧演武文件。' + $accessNote)
     }
     if (($prior -and $prior.installed) -or (Test-Path -LiteralPath $modDirectory)) {
@@ -569,7 +618,7 @@ if ($Preflight) {
     return New-PbzPreflight 'ready' 'Install' ('安装检查通过。可以备份存档并安装。' + $accessNote)
 }
 if (!$Install -and !$Uninstall) { Write-Output '检查通过，未修改游戏和存档。'; return }
-if ($shared) { Invoke-PbzSharedRuntime $prior; return }
+if ($shared) { Invoke-PbzSharedRuntime $prior $bundledPlan $explicitExisting; return }
 
 $mutex = New-Object Threading.Mutex($false,'Local\PBZTestArenaNativeSession')
 $held = $false

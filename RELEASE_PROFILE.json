@@ -1,11 +1,15 @@
 {
   "schemaVersion": 2,
-  "version": "2.2.0",
+  "version": "2.2.2",
   "profile": "windows-x64-checkpoint-source",
   "baseVersion": "2.0.3",
+  "ue4ss": {
+    "development": "4.0.0",
+    "release": "4.0.0"
+  },
   "runtimeManifest": "src/runtime/release_210/Manifest.json",
   "runtimeModules": {
-    "checkpoint": 210
+    "checkpoint": 212
   },
   "nativeSources": {
     "barrier": "src/save_barrier",

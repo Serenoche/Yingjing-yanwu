@@ -20,10 +20,11 @@ package.loaded.BloodyPalaceProgress = {
     elapsed = function(startedAt, now) return (now - startedAt) * 1000 end,
 }
 package.loaded.DreamPalaceBalance = { recoveryTargets = noop }
-package.loaded.RetryPreload = { beforeSpawn = function() return true end }
+package.loaded.RetryPreload = { beforeSpawn = function() return true end, close = noop }
+package.loaded.CombatSpawn.clearStoryFlow = noop
 package.loaded.PlayerProfile = { normalizeSkillLevel = function(_, level) return level end }
 package.loaded.PlayerCustom = { groups = function() return 0 end }
-package.loaded.ArenaBossMechanics = { closeFor = noop }
+package.loaded.ArenaBossMechanics = { new = noop, closeFor = noop }
 package.loaded.LionOverheat = { clear = noop }
 package.loaded.XiguBossRecovery = { update = noop }
 package.loaded.PracticeBossInfo = { close = noop }
@@ -88,11 +89,19 @@ local function installController(actor)
             player.hatred.BeHatredList[#player.hatred.BeHatredList + 1] = actor
         end
     end
-    actor.controller = object({ GetComponentByClass = function(_, class)
+    local controller = object({ pawn = actor, GetComponentByClass = function(_, class)
         assert(class == aiClass)
         return ai
     end })
-    return actor.controller
+    function controller:GetWorld() return actor.world end
+    function controller:IsActorBeingDestroyed() return self.destroying == true end
+    function controller:K2_GetPawn() return self.pawn end
+    function controller:Possess(target)
+        assert(not self.pawn and target == actor)
+        self.pawn, target.controller = target, self
+    end
+    actor.controller = controller
+    return controller
 end
 
 local function wave(count)
@@ -177,18 +186,31 @@ do
     local spawnController = lost.controller:GetAddress()
     lost.controller = nil
     tick(0)
-    tick(.5)
+    tick(.24)
     assert(challenge.observer.reads == 2 and not challenge.startedAt and not challenge.awake)
     for _, actor in ipairs(actors) do assert(actor.spawnAttempts == 0 and actor.starts == 0) end
-    tick(.75)
+    tick(.25)
     assert(lost.spawnAttempts == 1 and lost.controller:GetAddress() ~= spawnController)
     for index = 1, 3 do assert(actors[index].spawnAttempts == 0) end
     for _, actor in ipairs(actors) do assert(actor.starts == 1 and actor.forces == 1) end
-    assert(challenge.startedAt == .75 and challenge.awake and not palace.engagement and fade.revealed)
+    assert(challenge.startedAt == .25 and challenge.awake and not palace.engagement and fade.revealed)
     assert(logged("floor=13", "slot=4", "unit=M029", "event=spawned", "controller=" .. spawnController))
     assert(logged("floor=13", "unit=M029", "event=waiting", "controller=none"))
-    assert(logged("floor=13", "unit=M029", "event=controller-retry", "attempt=1"))
+    assert(logged("floor=13", "unit=M029", "event=controller-retry", "attempt=1", "recovery=spawn-default"))
     for _, id in ipairs({ "M036", "M041", "M012", "M029" }) do assert(logged("unit=" .. id, "event=engaged")) end
+end
+
+do
+    local challenge, palace, actors, _, tick = newRun()
+    local lost = actors[1]
+    local original = lost.controller
+    original.pawn, lost.controller, lost.cannotRecover = nil, nil, true
+    tick(0)
+    assert(not challenge.startedAt)
+    tick(.25)
+    assert(lost.controller == original and original:K2_GetPawn() == lost and lost.spawnAttempts == 0)
+    assert(challenge.awake and challenge.startedAt == .25 and not palace.engagement)
+    assert(logged("floor=13", "unit=M036", "event=controller-retry", "recovery=reattach"))
 end
 
 do
@@ -242,12 +264,16 @@ do
     local challenge, palace, actors, player, tick = newRun()
     local actor = actors[1]
     assert(Engage.recoverOpeningController(actor, player).ready and actor.spawnAttempts == 0)
+    local previous = actor.controller
+    previous.pawn, actor.controller = actors[2], nil
+    assert(Engage.recoverOpeningController(actor, player, previous).ready and actor.spawnAttempts == 1)
+    assert(previous:K2_GetPawn() == actors[2] and actor.controller ~= previous)
     actor.controller, actor.destroying = nil, true
-    assert(Engage.recoverOpeningController(actor, player).gone == "destroying" and actor.spawnAttempts == 0)
+    assert(Engage.recoverOpeningController(actor, player, previous).gone == "destroying" and actor.spawnAttempts == 1)
     actor.destroying, actor.dead = false, true
-    assert(Engage.recoverOpeningController(actor, player).dead and actor.spawnAttempts == 0)
+    assert(Engage.recoverOpeningController(actor, player, previous).dead and actor.spawnAttempts == 1)
     actor.dead, actor.world = false, object({})
-    assert(not pcall(Engage.recoverOpeningController, actor, player) and actor.spawnAttempts == 0)
+    assert(not pcall(Engage.recoverOpeningController, actor, player, previous) and actor.spawnAttempts == 1)
 end
 
 do
@@ -263,11 +289,15 @@ do
     end
     local challenge, palace, actors, player, tick = newRun(50)
     local function argument(value) return { get = function() return value end } end
-    callback(argument(actors[5].controller), argument(actors[1]))
+    callback(argument(actors[5].controller), argument(player))
     assert(not logged("floor=50", "event=native-unpossess"))
+    callback(argument(actors[1].controller), argument(actors[1]))
+    assert(logged("floor=50", "unit=E047", "event=native-unpossess", "position="))
     callback(argument(actors[5].controller), argument(actors[5]))
     assert(logged("floor=50", "unit=M065", "event=native-unpossess", "position="))
     actors[5].controller, actors[5].cannotRecover = nil, true
+    local firstPoint, secondPoint = { X = 100, Y = 100 }, { X = 200, Y = 100 }
+    challenge.palaceOpeningPoints = { [5] = firstPoint }
     for _, now in ipairs({ 0, .75, 2.75, 4.75, 12 }) do tick(now) end
     assert(removed and actors[5].spawnAttempts == 3 and challenge.retryingPalaceOpening.members[5])
     RegisterHook, UnregisterHook = nil, nil
@@ -276,6 +306,9 @@ do
         rebuilds = rebuilds + 1
         assert(self.retryingPalaceOpening.attempt == rebuilds and self.retryingPalaceOpening.members[5])
         assert(not self.retryingPalaceOpening.members[1])
+        local rejected = self.retryingPalaceOpening.rejectedPoints[5]
+        assert(rejected[1] == firstPoint and rejected[2] == (rebuilds == 2 and secondPoint or nil))
+        self.palaceOpeningPoints = { [5] = secondPoint }
         spawned = wave(5)
         self.boss, self.bosses = spawned[1], spawned
         return true
@@ -341,20 +374,75 @@ do
 end
 
 do
+    local loadedFormation = package.loaded.DreamPalaceFormation
     package.loaded.DreamPalaceFormation = nil
     local formation = require("DreamPalaceFormation")
-    local placement = require("DreamPalacePlacement")
-    local scene = { palacePlacement = placement, spawnPoints = {
-        placement.mobs[1], { X = 1818.9087, Y = 286374.38 }, { X = 4518.9087, Y = 287274.38 },
-    } }
-    local run = { scene = scene, retryingPalaceOpening = { attempt = 1, members = { [5] = true } } }
-    assert(formation.recoveryPoints(run, 1) == nil)
-    local points = formation.recoveryPoints(run, 5)
-    assert(#points == 2 and points[1] == scene.spawnPoints[2] and points[2] == scene.spawnPoints[3])
-    run.retryingPalaceOpening.spawnFailures = 1
-    assert(formation.recoveryPoints(run, 5)[1] == scene.spawnPoints[3])
-    run.retryingPalaceOpening.attempt, run.retryingPalaceOpening.spawnFailures = 2, nil
-    assert(formation.recoveryPoints(run, 5)[1] == scene.spawnPoints[3])
+    local healthy = { X = 1000, Y = 1000 }
+    local blocked = { X = 3000, Y = 1000 }
+    local duplicate = { X = 3000, Y = 1000 }
+    local free = { X = 4200, Y = 1000 }
+    local nearbyHealthy = { X = 1250, Y = 1000 }
+    local reserve = { X = 5500, Y = 1000 }
+    local points = { healthy, blocked, free, nearbyHealthy }
+    local scene = { spawnPoints = { duplicate, reserve } }
+    local retry = { members = { [2] = true }, points = { healthy, blocked }, rejectedPoints = { [2] = { blocked } } }
+    assert(formation.recoveryPoints(scene, retry, 1, points, 600)[1] == healthy)
+    local recovery = formation.recoveryPoints(scene, retry, 2, points, 600)
+    assert(#recovery == 5 and recovery[1] == free and recovery[2] == reserve and recovery[5] == blocked)
+    retry.spawnFailures = 1
+    assert(formation.recoveryPoints(scene, retry, 2, points, 600)[1] == reserve)
+    retry.rejectedPoints[2][2] = free
+    assert(formation.recoveryPoints(scene, retry, 2, points, 600)[1] == reserve)
+
+    loadedFormation.recoveryPoints = formation.recoveryPoints
+    loadedFormation.prepare = function() error("Recovery should not require recomputing the opening formation") end
+    package.loaded.LionArena.required = function() return false end
+    package.loaded.ChiLianArena.required = function() return false end
+    package.loaded.JingYeMount.required = function() return false end
+    package.loaded.TieYuCombo.open = noop
+    package.loaded.BloodyPalaceMechanics.prepareAppearance = noop
+    package.loaded.BloodyPalaceMechanics.stabilizeAppearance = noop
+    package.loaded.SpawnClass.resolve = function() return object({}) end
+    package.loaded.CombatSpawn.finish = function(_, _, actor) return actor, 1 end
+
+    local player = pawn()
+    function player:K2_GetActorLocation() return { X = 2000, Y = 2000, Z = 0 } end
+    local healthyPoint, lostPoint = { X = 1000, Y = 4100 }, { X = 1000, Y = 1000 }
+    local blockedByPlayer = { X = 2000, Y = 1950 }
+    local reservePoint = { X = 4200, Y = 2000 }
+    local run = setmetatable({ palace = {}, sceneId = "xigu", stageIndex = 1, enemyCycle = 1,
+        scene = { palacePlacement = { spawnSeparation = 600, mobs = { healthyPoint, lostPoint, blockedByPlayer } },
+            spawnPoints = { reservePoint }, spawnTrace = { top = 300, bottom = -300 } },
+        palaceMechanics = { bind = noop, close = noop },
+        entry = { id = "opening_test", stages = { { regularMobs = true, members = {
+            { id = "M036", regularMob = true }, { id = "M029", regularMob = true },
+        } } } },
+        retryingPalaceOpening = { members = { [2] = true }, points = { healthyPoint, lostPoint },
+            rejectedPoints = { [2] = { lostPoint } } },
+    }, Challenge)
+    local mathLibrary = object({ MakeTransform = function(_, location) return location end,
+        FindLookAtRotation = function() return { Yaw = 0 } end })
+    local spawner = object({ SpawnActorDeferred = function(_, _, _, location)
+        local actor = pawn()
+        function actor:K2_GetActorLocation() return location end
+        return actor
+    end })
+    local findObject = StaticFindObject
+    StaticFindObject = function(path)
+        if path:match("KismetMathLibrary$") then return mathLibrary end
+        if path:match("SGameAIFunctionLibrary$") then return spawner end
+        return findObject(path)
+    end
+    local checked = {}
+    local system = { LineTraceSingle = function(_, _, top, _, _, _, _, _, hit)
+        checked[#checked + 1] = top
+        hit.ImpactPoint, hit.ImpactNormal = { X = top.X, Y = top.Y, Z = 0 }, { Z = 1 }
+        return true
+    end }
+    assert(run:spawnStage({}, system, player), run.spawnWaitReason)
+    assert(#checked == 3 and checked[2].Y == blockedByPlayer.Y)
+    assert(run.palaceOpeningPoints[1] == healthyPoint and run.palaceOpeningPoints[2] == reservePoint)
+    assert(run.bosses[2]:K2_GetActorLocation().X == reservePoint.X)
 end
 
 print = originalPrint

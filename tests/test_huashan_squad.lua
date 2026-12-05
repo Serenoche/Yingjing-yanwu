@@ -348,6 +348,12 @@ local function makeLeader(crew, index, id)
     return value
 end
 
+local mixed = stage(master, swordswoman, master)
+for _, category in ipairs({ "group", "custom_group" }) do
+    assert(not Squad.portable(generic, { id = "mixed", category = category }, mixed, gameplay, {}, player, 4))
+    assert(#privateSpawners == 0 and #privateGroups == 0, "group entries must use independent spawns")
+end
+
 local portable = assert(Squad.portable(generic, { id = "custom" }, stage(master, ajin, master), gameplay, {}, player, 4))
 assert(#privateSpawners == 21 and #privateGroups == 3 and #portable:activeSupports() == 18)
 local leaders = { makeLeader(portable, 1, master), makeLeader(portable, 2, ajin), makeLeader(portable, 3, master) }

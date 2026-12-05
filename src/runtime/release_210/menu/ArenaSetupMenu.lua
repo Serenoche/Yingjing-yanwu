@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Art = require("ArtAssets")
 local Encounters = require("EncounterCatalog")
 local Feedback = require("ParameterFeedback")
@@ -94,7 +95,7 @@ function View:button(key, label, x, y, width, height, action, options)
     entry.key, entry.action = key, action
     entry.button = UI.button(self.screen, label, x, y, width, height,
         function() self:activate(entry) end, entry.canvas or self.layer, entry.compact ~= false,
-        entry.left == true, nil, self.layer)
+        entry.left == true, nil, self.layer, entry.fitCaption)
     return self:add(entry)
 end
 
@@ -183,7 +184,7 @@ end
 function View:enter()
     local result, reason = self.flow:enter()
     if not result then
-        self.notice:SetText(FText(reason or "无法保存所选阵容，请重试"))
+        self.notice:SetText(Locale.ftext(reason or "无法保存所选阵容，请重试"))
         return
     end
     self.starting = true
@@ -201,7 +202,7 @@ function View:drawOverview()
         local label = section[2]
         if section[1] == "limits" then
             local _, count = Limits.names(settings.arenaLimits)
-            label = label .. "　" .. count .. " / 9"
+            label = Locale.text(label) .. "　" .. count .. " / 9"
         end
         self:button(section[1], label, x, y, width, height, function()
             self.flow:open(section[1])
@@ -214,12 +215,12 @@ function View:drawOverview()
     local growth
     if settings.customPlayer then
         local weapon = settings.customPlayer.values.weapon or Profile.weaponLevel(settings.playerCycle)
-        growth = ("技能增幅 +%d%%  ·  武器 %d 级"):format(settings.skillLevel * 2, math.max(1, weapon))
+        growth = Locale.format("技能增幅 +%d%%  ·  武器 %d 级", settings.skillLevel * 2, math.max(1, weapon))
     else
         growth = settings.playerCycle == -1 and "武器 1 级 · 未铸魂"
-            or "技能等级 " .. form[2].value() .. "  ·  武器等级 " .. Profile.weaponLevel(settings.playerCycle)
+            or Locale.format("技能等级 %s  ·  武器等级 %d", form[2].value(), Profile.weaponLevel(settings.playerCycle))
     end
-    local rounds = "轮回 " .. form[5].value() .. "  ·  " .. form[6].value()
+    local rounds = Locale.format("轮回 %s  ·  %s", Locale.text(form[5].value()), Locale.text(form[6].value()))
     local name, roster
     if training then
         local target = require("TrainingTarget")
@@ -227,10 +228,11 @@ function View:drawOverview()
         name, roster = mob.name, target.summary(mob)
     else
         local entry = assert(Encounters.resolve(settings.encounterId))
-        local kind = assert(TYPES[entry.category])
+        local kind = Locale.text(assert(TYPES[entry.category]))
         name = entry.name
         roster = entry.category == "duel" and kind or kind .. "  ·  "
-            .. (entry.category:find("group", 1, true) and (#entry.stages[1].members .. " 名目标") or (#entry.stages .. " 战"))
+            .. (entry.category:find("group", 1, true) and Locale.format("%d 名目标", #entry.stages[1].members)
+                or Locale.format("%d 战", #entry.stages))
     end
 
     UI.inkPanel(self.screen, self.layer, 1143, 241, 672, 559, .89)
@@ -242,12 +244,18 @@ function View:drawOverview()
     if not training then facts[4] = { "背景音乐", Music.label(settings.musicId), 678 } end
     for _, fact in ipairs(facts) do
         local top = fact[3]
+        local englishTarget = fact[1] == "目标信息" and Locale.isEnglish()
         self:line(1168, top - 10, 621)
-        self:text(fact[1], 1174, top + 7, 146, 38, false, 26)
-        local value = self:text(fact[2], 1331, top, 457, 59, true, 29)
-        value:SetAutoWrapText(true)
-        if fact[4] then self:text(fact[4], 1331, top + 48, 457, 36, false, 23) end
-        if fact[5] then self:text(fact[5], 1331, top + 85, 457, 35, false, 22) end
+        if fact[1] == "场地" and Locale.isEnglish() then
+            self:text(fact[1], 1174, top + 2, 146, 34, false, 24)
+            self.screen:fitText(fact[2], 1174, top + 37, 614, 39, true, self.layer, 29)
+        else
+            self:text(fact[1], 1174, top + 7, 146, 38, false, 26)
+            self:text(fact[2], 1331, top, 457, 59, true, englishTarget and 24 or 29):SetAutoWrapText(true)
+        end
+        local detailTop = top + (englishTarget and 63 or 48)
+        if fact[4] then self:text(fact[4], 1331, detailTop, 457, 36, false, 23) end
+        if fact[5] then self:text(fact[5], 1331, detailTop + 37, 457, 35, false, 22) end
     end
     local x, y, width, height = UI.railPosition(sectionCount + 1)
     self:button("enter", self.confirmLabel or "进入战斗", x, y, width, height, function() self:enter() end,
@@ -262,7 +270,7 @@ function View:drawLimits()
     for index, rule in ipairs(Limits.rules) do
         local key = rule[1]
         local y = 213 + (index - 1) * 66
-        local label = (settings.arenaLimits[key] and "已启用　" or "未启用　") .. rule[2]
+        local label = Locale.text(settings.arenaLimits[key] and "已启用" or "未启用") .. "　" .. Locale.text(rule[2])
         self:button("limit-" .. key, label, 150, y, 435, 60, function()
             settings.arenaLimits[key] = not settings.arenaLimits[key] or nil
             self:render()
@@ -342,7 +350,7 @@ function View:drawCharacter()
     if not settings.customPlayer then
         self:addField(2, 110, 695, 745, 78)
         self:text(settings.playerCycle == -1 and "武器 1 级　·　未铸魂　·　饰品、药品未强化"
-            or "武器等级 " .. Profile.weaponLevel(settings.playerCycle) .. "　·　全装备",
+            or Locale.format("武器等级 %d　·　全装备", Profile.weaponLevel(settings.playerCycle)),
             120, 805, 730, 40, false, 25)
         return
     end
@@ -543,7 +551,11 @@ function View:drawFilters(x, width, top, label)
     local picker = self.flow.picker
     self:line(x, top + 6, width)
     self:text(label or "地区", x + 62, top + 14, width - 124, 32, false, 22):SetJustification(1)
-    self:text(picker:regionName(), x + 62, top + 43, width - 124, 43, true, 30):SetJustification(1)
+    if Locale.isEnglish() then
+        self.screen:fitText(picker:regionName(), x + 62, top + 43, width - 124, 43, true, self.layer, 30, true)
+    else
+        self:text(picker:regionName(), x + 62, top + 43, width - 124, 43, true, 30):SetJustification(1)
+    end
     if #picker.groups > 1 then
         self:drawArrow("region-prev", true, x, top + 30,
             function() self:changeRegion(-1) end)
@@ -562,7 +574,7 @@ function View:pickRow(index, item, x, y, width, height, canvas, thumbnail)
     local target = passive or flow.page == "targetChoice"
     local entry = {
         nav = not passive, choice = item, left = not thumbnail,
-        canvas = canvas, nativeHitOnly = canvas ~= nil,
+        canvas = canvas, nativeHitOnly = canvas ~= nil, fitCaption = flow.page == "scene" and Locale.isEnglish(),
         choose = function()
             flow.picker.index = index
             self:refreshDetail()
@@ -573,7 +585,7 @@ function View:pickRow(index, item, x, y, width, height, canvas, thumbnail)
     if flow.trainingFilters then
         action = function()
             flow:chooseTrainingTarget(item.id)
-            self.trainingSelected:SetText(FText(item.name))
+            self.trainingSelected:SetText(Locale.ftext(item.name))
             self:focus(self.named.apply, false)
         end
     elseif target then action = function() self:chooseTarget(item.id) end
@@ -617,7 +629,7 @@ function View:drawTrainingTarget()
     end
 
     UI.inkPanel(self.screen, self.layer, 700, 203, 600, 640, .88)
-    self:text(("目标（%d）"):format(flow.trainingCount), 724, 227, 546, 44, true, 30)
+    self:text(Locale.format("目标（%d）", flow.trainingCount), 724, 227, 546, 44, true, 30)
     self:line(724, 278, 550)
     for index, item in ipairs(flow.picker:entries()) do
         self:pickRow(index, item, 724, 283 + (index - 1) * 54, 550, 54)
@@ -680,7 +692,7 @@ function View:drawMusic()
         screen:releaseButtons(self.musicContainer)
         remove(self.musicContainer)
         self.musicContainer = nil
-        self.notice:SetText(FText("原版音乐页载入失败"))
+        self.notice:SetText(Locale.ftext("原版音乐页载入失败"))
         print("[PBZArenaSetup] 原版音乐页载入失败：" .. tostring(panel) .. "\n")
         return
     end
@@ -736,7 +748,7 @@ function View:refreshDetail()
     self:removeDetail()
     local screen, page = self.screen, self.flow.page
     if page == "music" then
-        if self.musicPanel then self.notice:SetText(FText("")); self:refreshPlayer() end
+        if self.musicPanel then self.notice:SetText(Locale.ftext("")); self:refreshPlayer() end
         return
     end
     self.detail = screen:place(screen:make("CanvasPanel"), 0, 0, 1920, 1080, self.layer)
@@ -748,7 +760,8 @@ function View:refreshDetail()
     elseif page == "target" or page == "targetChoice" then
         self.portrait = Portraits.open(screen, screen.modal, choice.id, "full",
             { x = 1156, y = 193, w = 661, h = 660 })
-        self:text(choice.name, 1165, 864, 638, 74, true, 35, self.detail):SetAutoWrapText(true)
+        local nameSize = Locale.isEnglish() and 29 or 35
+        self:text(choice.name, 1165, 864, 638, 74, true, nameSize, self.detail):SetAutoWrapText(true)
         for _, entry in pairs(self.named) do
             if valid(entry.thumb) then entry.thumb:SetRenderOpacity(entry.choice == choice and 1 or .76) end
         end
@@ -758,7 +771,12 @@ function View:refreshDetail()
         if not valid(texture) then
             self:text("暂无原版存档画像", 948, 505, 872, 46, false, 26, self.detail):SetJustification(1)
         end
-        self:text(choice.previewName or choice.name, 950, 806, 870, 64, true, 34, self.detail):SetAutoWrapText(true)
+        local name = choice.previewName or choice.name
+        if Locale.isEnglish() then
+            screen:fitText(name, 950, 806, 870, 64, true, self.detail, 34)
+        else
+            self:text(name, 950, 806, 870, 64, true, 34, self.detail):SetAutoWrapText(true)
+        end
         if choice.scope then self:text(choice.scope, 952, 872, 850, 34, false, 23, self.detail) end
     end
 end
@@ -779,9 +797,9 @@ function View:audition()
         else failure, ok = failure or preview, false end
     end
     if not ok then
-        self.notice:SetText(FText("试听未能播放，请重试"))
+        self.notice:SetText(Locale.ftext("试听未能播放，请重试"))
         print("[PBZArenaSetup] 试听失败 " .. tostring(failure) .. "\n")
-    else self.notice:SetText(FText("")) end
+    else self.notice:SetText(Locale.ftext("")) end
     self:refreshPlayer()
 end
 
@@ -853,7 +871,7 @@ function View:render()
     if self.flow.trainingFilters then title = self.targetOnly and "重选目标" or "测试对象"
     elseif page == "playerCustom" then
         local section = require("PlayerCustom").section(self.flow.customSection)
-        title = section.label .. " · " .. Profile.rank(self.flow.draft.settings.playerCycle)
+        title = Locale.text(section.label) .. " · " .. Locale.text(Profile.rank(self.flow.draft.settings.playerCycle))
     end
     self:text(title, 110, 62, 740, 91, true, 55)
     if page == "overview" then self:drawOverview()

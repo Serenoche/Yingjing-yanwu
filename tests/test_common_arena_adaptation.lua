@@ -199,6 +199,71 @@ assert(not pcall(Props.new, pawn, gameplay, system, scene, selected))
 assert(native[1]:IsValid() and native[1].location.X == 9400)
 
 do
+    local yanru = "BP_Monster_QiShu_Huo"
+    local warpPath = "/Script/MotionWarping.MotionWarpingComponent:AddOrUpdateWarpTargetFromLocation"
+    local hook
+    RegisterHook = function(path, _, post)
+        assert(path == warpPath and not hook)
+        hook = post
+        return 1, 2
+    end
+    UnregisterHook = function(path, pre, post)
+        assert(path == warpPath and pre == 1 and post == 2 and hook)
+        hook = nil
+    end
+    api.AddOrUpdateWarpTargetFromLocation = object()
+
+    -- The palace can include Yanru in a mixed wave. Existing allies and story actors must be ignored.
+    local session = assert(Props.new(pawn, gameplay, system, scene, { members = {{id=yanru}, {id=leiDang}} }, true))
+    local boss, bystander = actor({ X = -1000, Y = 0, Z = 220 }), actor({ X = 0, Y = 0, Z = 220 })
+    local function montage(name)
+        return object({ ToString = function() return name end })
+    end
+    local clip = "LeiTing_Battle_QishuAssault_Air_Montage"
+    boss.montage = object()
+    function boss.montage:GetFName() return montage(clip) end
+    bystander.montage = boss.montage
+    boss.CompleteSpawnAI_Event = completeSpawn
+    session:bind(boss, {id=yanru}, scene.spawnPoints[1], scene.rotation)
+    session:bind(bystander, {id=leiDang}, scene.spawnPoints[2], scene.rotation)
+    assert(not bystander.origin and boss.origin.SpawnedAI == boss and boss.origin:GetOwner() == boss)
+    boss.finished = true
+    session:finishBoss(boss)
+    session:finishBoss(boss)
+    assert(boss.targetRegistrations == 1 and boss.origin:IsValid())
+
+    local warp = object({ GetOwner = function(self) return self.owner end })
+    function warp:AddOrUpdateWarpTargetFromLocationAndRotation(name, point, rotation)
+        assert(name and rotation.Yaw == 0)
+        self.corrected = point
+    end
+    local function ref(value) return { get = function() return value end } end
+    local function target(owner, name, x, z)
+        warp.owner, warp.corrected = owner, nil
+        hook(ref(warp), ref(montage(name)), ref({ X = x, Y = 0, Z = z or 100 }))
+        return warp.corrected
+    end
+    assert(not target(boss, "Snap", 1500), "keep a safe native landing")
+    assert(not target(boss, "Snap", 1500, 220), "keep a safe capsule-height native landing")
+    assert(not target(bystander, "Snap", 2800), "only stage-owned Yanru actors are affected")
+    assert(not target(boss, "Other", 2800))
+    local corrected = assert(target(boss, "Snap", 2800))
+    assert(corrected.X < 2500 - 380 and corrected.Z == 100)
+    assert(target(boss, "snap", 2200) == corrected, "keep the correction stable through a warp")
+    assert(not target(boss, "Snap", 1200))
+    system.gap = true
+    corrected = assert(target(boss, "Snap", 1200))
+    assert(corrected.X <= 900, "avoid a gap inside the polygon")
+    system.gap = false
+    clip = "QiShu_Du_Skill_06_Montage"
+    assert(not target(boss, "Snap", 2800), "only the dive's Snap is corrected")
+    corrected = assert(target(boss, "EQS", 2700))
+    assert(corrected.X < 2500 - 240 and corrected.Z == 100)
+    session:close()
+    assert(not hook and not boss.origin:IsValid())
+end
+
+do
     local menus = require("ArenaMenuCatalog")
     local custom = require("CustomChallenges")
     local encounters = require("EncounterCatalog")

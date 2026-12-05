@@ -19,6 +19,8 @@ from zipfile import ZipFile
 
 
 REFERENCE = "4415933ce33476f14c837abb61a1b60af8b78cd81783896501913a7aac69e423"
+UE4SS_400 = "3843d81a8280096b0de3c750eebf15507e374c250dc551cbf07e7be7acc1e2ba"
+PBZ_LOADER_CONFIG = ("MemberVariableLayout.ini", "UE4SS_Signatures/GNatives.lua", "UE4SS_Signatures/GUObjectArray.lua")
 OWNER = "7d5ad307-d21c-47eb-9584-493443190984"
 STEAM_ID_BASE = 0x0110000100000000
 ACCOUNT = str(STEAM_ID_BASE + 1)
@@ -38,7 +40,7 @@ def read_json(path):
 
 RUNNER = r"""
 param([string]$ScriptDir,[string]$Game,[string]$Account,[string]$Action,[string]$Reports,[string]$ExpectedGame,[string]$UserSid,
-    [switch]$KeepExistingLoader,[switch]$ForbidRuntimeCompilation)
+    [switch]$KeepExistingLoader,[switch]$ForbidRuntimeCompilation,[string]$LoaderChoice,[string]$ExpectedLoader)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ($ForbidRuntimeCompilation) {
@@ -61,6 +63,8 @@ $arguments = @{GameExe=$Game; AccountId=$Account}
 if ($ExpectedGame) { $arguments.ExpectedGameExe = $ExpectedGame }
 if ($UserSid) { $arguments.UserSid = $UserSid }
 if ($KeepExistingLoader) { $arguments.KeepExistingLoader = $true }
+if ($LoaderChoice) { $arguments.LoaderChoice = $LoaderChoice }
+if ($ExpectedLoader) { $arguments.ExpectedLoader = $ExpectedLoader }
 if ($Action -ne 'RootDiagnostics') {
     $arguments[$Action] = $true
     try { $result = & $installer @arguments }
@@ -134,7 +138,8 @@ class InstallerP0Tests(unittest.TestCase):
         path.write_text(text.replace(old, new, 1), encoding="utf-8-sig", newline="\n")
 
     def operation(self, action, *, reports=False, code=None, account=ACCOUNT, interrupted=False,
-                  expected_game=None, keep_loader=False, user_sid=None, forbid_runtime_compilation=False):
+                  expected_game=None, keep_loader=False, user_sid=None, forbid_runtime_compilation=False,
+                  loader_choice=None, expected_loader=None):
         arguments = [SHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                      str(self.runner), "-ScriptDir", str(self.scripts), "-Game", str(self.game),
                      "-Account", account, "-Action", action]
@@ -146,6 +151,10 @@ class InstallerP0Tests(unittest.TestCase):
             arguments += ["-UserSid", user_sid]
         if keep_loader:
             arguments += ["-KeepExistingLoader"]
+        if loader_choice:
+            arguments += ["-LoaderChoice", loader_choice]
+        if expected_loader:
+            arguments += ["-ExpectedLoader", expected_loader]
         if forbid_runtime_compilation:
             arguments += ["-ForbidRuntimeCompilation"]
         result = subprocess.run(arguments, capture_output=True, timeout=150)
@@ -179,12 +188,81 @@ class InstallerP0Tests(unittest.TestCase):
         core = self.platform / "ue4ss/UE4SS.dll"
         core.parent.mkdir()
         shutil.copyfile(self.payload / "ue4ss/UE4SS.dll", core)
+        for name in PBZ_LOADER_CONFIG:
+            source = self.payload / "ue4ss" / name
+            if source.is_file():
+                target = core.parent / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
         self.proxy.write_bytes((self.payload / "dwmapi.dll").read_bytes() + b"Independent distribution")
         (core.parent / "UE4SS-settings.ini").write_text("[General]\nEnableHotReloadSystem=0\n", encoding="ascii")
         other = core.parent / "Mods/PbzMapTracker/Scripts/main.lua"
         other.parent.mkdir(parents=True)
         other.write_bytes(b'error("Fixture MOD; do not run")')
         return walk_files(self.platform)
+
+    def test_ue4ss_version_choice_preserves_loader_or_installs_bundled_files(self):
+        self.shared_loader()
+        core = self.platform / "ue4ss/UE4SS.dll"
+        with core.open("ab") as dll:
+            dll.write(b"An independently distributed build")
+        old_core = core.read_bytes()
+        old_proxy = self.proxy.read_bytes()
+        mods = self.platform / "ue4ss/Mods/mods.txt"
+        mods.write_bytes(b"PbzMapTracker : 1\r\nPBZTestArena : 1\r\n")
+        keep_files = walk_files(self.platform)
+        before_save = self.save.read_bytes()
+        plan = self.operation("Preflight", loader_choice="Detect")["result"]["loader"]
+        self.assertTrue(plan["keep"] and plan["bundled"], plan)
+        self.assertEqual(plan["bundledVersion"], "4.0.0")
+        self.assertEqual(plan["hash"], hashlib.sha256(old_core).hexdigest())
+        self.operation("Install", loader_choice="Keep", expected_loader=plan["hash"])
+        self.assertTrue(read_json(self.state)["loaderRetained"])
+        for name, digest in keep_files.items():
+            self.assertEqual(walk_files(self.platform)[name], digest, name)
+
+        mods.write_bytes(b"PbzMapTracker : 1\r\nPBZTestArena : 0\r\n")
+        plan = self.operation("Preflight", loader_choice="Detect")["result"]["loader"]
+        self.assertFalse(plan["keep"])
+        self.assertTrue(plan["bundled"])
+        self.operation("Install", loader_choice="Bundled", expected_loader=plan["hash"])
+        state = read_json(self.state)
+        self.assertFalse(state["loaderRetained"])
+        backup = Path(state["backup"]) / "LoaderBefore"
+        self.assertEqual((backup / "dwmapi.dll").read_bytes(), old_proxy)
+        self.assertEqual((backup / "ue4ss/UE4SS.dll").read_bytes(), old_core)
+        self.assertEqual((backup / "ue4ss/Mods/mods.txt").read_bytes(), b"PbzMapTracker : 1\r\nPBZTestArena : 0\r\n")
+        self.assertEqual(mods.read_bytes(), b"PbzMapTracker : 1\r\nPBZTestArena : 1\r\n")
+        self.assertEqual(core.read_bytes(), (self.payload / "ue4ss/UE4SS.dll").read_bytes())
+        self.assertEqual(self.proxy.read_bytes(), (self.payload / "dwmapi.dll").read_bytes())
+        for name, digest in keep_files.items():
+            if name.startswith("ue4ss/Mods/PbzMapTracker/"):
+                self.assertEqual(walk_files(self.platform)[name], digest, name)
+        self.assertEqual(self.save.read_bytes(), before_save)
+        new_plan = self.operation("Preflight", loader_choice="Detect")["result"]["loader"]
+        self.assertEqual(new_plan["version"], "4.0.0")
+        self.operation("Install", loader_choice="Keep", expected_loader=plan["hash"], code="LOADER_CONFLICT")
+        self.operation("Uninstall")
+        self.assertTrue(core.is_file())
+        self.assertEqual(self.save.read_bytes(), before_save)
+
+    def test_recover_interrupted_bundled_ue4ss_replacement(self):
+        self.shared_loader()
+        core = self.platform / "ue4ss/UE4SS.dll"
+        with core.open("ab") as dll:
+            dll.write(b"Original loader")
+        original = walk_files(self.platform)
+        save = self.save.read_bytes()
+        anchor = "if ($BundledPlan) { Set-PbzBundledLoader $BundledPlan $run }"
+        self.rewrite(self.scripts / "SharedRuntime.ps1", anchor,
+                     "if ($BundledPlan) { Set-PbzBundledLoader $BundledPlan $run; [Environment]::Exit(23) }")
+        self.operation("Install", loader_choice="Bundled", interrupted=True)
+        self.assertNotEqual(walk_files(self.platform), original)
+        self.assertEqual(self.operation("Preflight")["result"]["action"], "Recover")
+        self.operation("Recover")
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(walk_files(self.platform), original)
+        self.assertEqual(self.save.read_bytes(), save)
 
     def test_game_root_junction_installs_patched_presets_and_uninstalls(self):
         actual_game = self.game
@@ -585,6 +663,26 @@ class InstallerP0Tests(unittest.TestCase):
         self.assertIn("原 MOD 管理器启用", result["message"])
         self.assertEqual(walk_files(self.install), before)
 
+    def test_shared_official_400_requires_pbz_config_and_ignores_legacy_json(self):
+        if hashlib.sha256((self.payload / "ue4ss/UE4SS.dll").read_bytes()).hexdigest() != UE4SS_400:
+            self.skipTest("Requires an assembled UE4SS 4.0.0 package")
+        self.shared_loader()
+        layout = self.platform / "ue4ss/MemberVariableLayout.ini"
+        saved_layout = layout.read_bytes()
+        layout.unlink()
+        before = walk_files(self.install)
+        result = self.operation("Preflight", code="LOADER_CONFLICT")
+        self.assertIn("缺少《影之刃零》专用配置", result["message"])
+        self.assertEqual(walk_files(self.install), before)
+        layout.write_bytes(saved_layout)
+
+        legacy = self.platform / "ue4ss/Mods/mods.json"
+        legacy.write_text('[{"mod_name":"PBZTestArena","mod_enabled":false}]', encoding="ascii")
+        self.operation("Install", keep_loader=True)
+        self.assertTrue((self.mod / "enabled.txt").is_file())
+        self.assertFalse(read_json(legacy)[0]["mod_enabled"])
+        self.assertEqual(read_json(self.state)["installKind"], "shared-v1")
+
     def test_reuse_loader_selection_never_installs_bundled_loader(self):
         before = walk_files(self.install)
         result = self.operation("Install", keep_loader=True, code="LOADER_CONFLICT")
@@ -899,7 +997,8 @@ $onClick = $checkButton.GetType().GetMethod('OnClick',$flags)
 """ + click + r"""
 Write-Output ('PBZUI:' + (@{action=$script:pbzPlan.action; diagnostic=$diagnosticsButton.Enabled;
     primary=$installButton.Enabled; primaryLabel=$installButton.Text; uninstall=$uninstallButton.Enabled;
-    status=$status.Text} | ConvertTo-Json -Compress))
+    status=$status.Text; loaderLabel=$loaderLabel.Text; loaderChoices=@($loaderOptions.Items | ForEach-Object Choice);
+    selectedLoader=$loaderOptions.SelectedItem.Choice} | ConvertTo-Json -Compress))
 $form.Dispose()
 """.strip())
         result = subprocess.run([SHELL, "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",
@@ -913,6 +1012,14 @@ $form.Dispose()
         summary = self.desktop_plan(click_check=True)
         self.assertEqual(summary["action"], "Install", summary)
         self.assertTrue(summary["diagnostic"] and summary["primary"], summary)
+        self.assertEqual(summary["loaderChoices"], ["Bundled"], summary)
+
+    def test_desktop_reports_shared_ue4ss_version_and_defaults_to_keep(self):
+        self.shared_loader()
+        summary = self.desktop_plan(click_check=True)
+        self.assertIn("4.0.0", summary["loaderLabel"], summary)
+        self.assertEqual(summary["loaderChoices"], ["Keep", "Bundled"], summary)
+        self.assertEqual(summary["selectedLoader"], "Keep", summary)
 
     def test_desktop_preflight_dependency_missing_guides_reextraction(self):
         (self.scripts / "PBZRuntimeRepair.ps1").unlink()

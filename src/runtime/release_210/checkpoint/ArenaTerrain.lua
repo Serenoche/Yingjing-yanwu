@@ -71,9 +71,9 @@ function Terrain.contains(at, polygon)
     return inside
 end
 
-function Terrain.distanceToBoundarySquared(at, scene)
+function Terrain.distanceToBoundarySquared(at, scene, includeInterior)
     local polygon = scene.combatBoundary
-    if Terrain.contains(at, polygon) then return 0 end
+    if not includeInterior and Terrain.contains(at, polygon) then return 0 end
     local nearest = math.huge
     local previous = polygon[#polygon]
     for _, point in ipairs(polygon) do
@@ -166,7 +166,7 @@ local function separated(point, occupied)
     return true
 end
 
-function Terrain.place(pawn, system, scene, pattern, preferred, overheadClearance, occupied)
+function Terrain.place(pawn, system, scene, pattern, preferred, overheadClearance, occupied, edgeClearance)
     local candidates = {}
     if preferred then candidates[#candidates + 1] = preferred end
     if scene.chiLianUltimate then candidates[#candidates + 1] = scene.chiLianUltimate.center end
@@ -180,7 +180,7 @@ function Terrain.place(pawn, system, scene, pattern, preferred, overheadClearanc
 
     for _, candidate in ipairs(candidates) do
         local center = Terrain.recoveryGround(pawn, system, scene, candidate)
-        if center then
+        if center and (not edgeClearance or Terrain.distanceToBoundarySquared(center, scene, true) >= edgeClearance^2) then
             for _, scale in ipairs({ 1, .75, .55 }) do
                 for _, turn in ipairs({ 0, 90, 45, 135 }) do
                     local yaw = (scene.rotation.Yaw+turn)%360

@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local ChallengeMenu = {}
 local HistoryReport = require("HistoryReport")
 
@@ -63,7 +64,7 @@ local function pages(title, items, choose, show, back, initial)
         rows[#rows + 1] = row("上一页", index > 1 and function() render(index - 1) end or nil)
         rows[#rows + 1] = row("下一页", index < count and function() render(index + 1) end or nil)
         rows[#rows + 1] = row("返回", back)
-        show(("%s  %d/%d"):format(title, index, count), rows, nil, back)
+        show(("%s  %d/%d"):format(Locale.text(title), index, count), rows, nil, back)
     end
     render(initial or 1)
 end
@@ -77,7 +78,8 @@ local function history(records, show, back, openReport)
     for index, record in ipairs(records) do
         local outcome = record.attemptResult == "failure" and "失败" or record.attemptResult == "success" and "胜利" or "结果未记录"
         local target = record.bossName or record.bossId or "未知首领"
-        items[index] = { label = outcome .. "　" .. target, target = target, outcome = outcome, record = record }
+        items[index] = { label = Locale.text(outcome) .. "　" .. Locale.text(target),
+            target = target, outcome = outcome, record = record }
     end
     local function render()
         pages("挑战记录", items, function(item, page)
@@ -192,7 +194,7 @@ local function mountBellTitle(session)
     if not valid(style) then style = StaticFindObject(BELL_TITLE_STYLE) end
     assert(valid(style), "原版铃铛标题样式不可用")
     title:SetStyle(style)
-    title:SetText(FText(session.state.bellName))
+    title:SetText(Locale.ftext(session.state.bellName))
     title:SetVisibility(3)
     session.caption = title
     -- Stock activation localizes CurrentBellNameText from the bell ID.
@@ -224,9 +226,9 @@ end
 local function setHeader(session, title, detail)
     local widget = session.widget
     local caption = session.caption or widget.CurrentBellNameText
-    if valid(caption) then caption:SetText(FText(title)) end
+    if valid(caption) then caption:SetText(Locale.ftext(title)) end
     if valid(widget.Text) then
-        widget.Text:SetText(FText(detail or ""))
+        widget.Text:SetText(Locale.ftext(detail or ""))
         widget.Text:SetVisibility(detail and detail ~= "" and 4 or COLLAPSED)
     end
 end
@@ -241,7 +243,7 @@ local function renderBell(session, title, rows, detail, preferredFocus)
         local item = rows[index]
         button:SetVisibility(item and VISIBLE or COLLAPSED)
         if item then
-            button:SetWidgetText({ ChoiceText = FText(item.label), ChoiceIndex = index - 1, Last = false })
+            button:SetWidgetText({ ChoiceText = Locale.ftext(item.label), ChoiceIndex = index - 1, Last = false })
             button:SetRenderOpacity(1)
             button:SetIsEnabled(item.action ~= nil)
             if item.action then
@@ -562,7 +564,7 @@ local function attach(session, controller, state, onAction)
             row("能力调整", function() onAction("configure") end),
             equipment,
             row("返回", ChallengeMenu.close),
-        }, floor and ("第 %d 层"):format(floor) or nil)
+        }, floor and Locale.format("第 %d 层", floor) or nil)
         if session.caption then
             print("[PBZTestArenaNative] Dream Palace bell R2 mounted: title=" .. name(session.caption:GetText())
                 .. "; rows=" .. tostring(#session.buttons) .. "\n")
@@ -593,6 +595,7 @@ local function nearBell(pawn, bell)
 end
 
 local function attachWidget(gameplay, pawn, controller, state, onAction, widget)
+    Locale.refresh(true)
     local session = { widget = widget, controller = controller, gameplay = gameplay, pawn = pawn, state = state,
         bellOwner = usesDreamBell(state) and state.bellOwner or nil,
         stock = {}, buttons = {}, pulses = {}, visibility = {}, actions = {}, contents = {} }

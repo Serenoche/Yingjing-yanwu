@@ -1,3 +1,4 @@
+local Locale = require("ArenaLocale")
 local Timer = {}
 
 Timer.initial = 180000
@@ -54,6 +55,7 @@ end
 
 local digits = { "一", "二", "三", "四", "五", "六", "七", "八", "九" }
 function Timer.floorLabel(floor)
+    if Locale.isEnglish() then return Locale.format("第 %d 层", floor) end
     if floor == 101 then return "第一百零一层" end
     if floor == 100 then return "第一百层" end
     if floor < 10 then return "第" .. digits[floor] .. "层" end
