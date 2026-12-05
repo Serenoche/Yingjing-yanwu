@@ -74,6 +74,16 @@ $upgrade = New-PbzMapTransaction $owned $files
 if ($upgrade.Next.Count -ne 12 -or $upgrade.Before.Count -ne 1) { throw 'upgrade ownership' }
 Assert-PbzJournalMove (Join-Path $run "Work/Maps/$name") $target $run
 Assert-PbzJournalMove $target (Join-Path $run "MapsBefore/$name") $run
+$aliasedRun = Join-Path $installRoot 'staging\..\backup'
+Assert-PbzJournalMove (Join-Path $aliasedRun "Work/Maps/$name") $target $aliasedRun
+Assert-PbzJournalMove $target (Join-Path $aliasedRun "MapsBefore/$name") $aliasedRun
+$wrongAssetRejected = $false
+try { Assert-PbzJournalMove (Join-Path $aliasedRun 'Work/Maps/PBZMingzhuGuardR6.pak') $target $aliasedRun }
+catch {
+    if ((Get-PbzInstallError $_).code -ne 'RECOVERY_UNSAFE') { throw }
+    $wrongAssetRejected = $true
+}
+if (!$wrongAssetRejected) { throw 'journal match must keep the asset name' }
 function Assert-NotRunning {}
 function Ensure-Directory($path) { [void][IO.Directory]::CreateDirectory($path) }
 function New-PbzTransactionDirectory($path) { Ensure-Directory $path }

@@ -126,6 +126,8 @@ $changed = New-PbzLoaderBridgeTransaction $prior $nativeBridges
 if ($changed.Files.Contains('PBZFrostEventR3') -or [IO.File]::ReadAllText($frost) -ne 'custom') { throw 'modified Frost' }
 Copy-Item (Join-Path $runtimeRoot 'LoaderBridges/PBZFrostEventR3/main.js') $frost -Force
 $upgrade = New-PbzLoaderBridgeTransaction $prior $nativeBridges
+$aliasedRun = Join-Path $installRoot 'staging\..\backup'
+Assert-PbzJournalMove $frost (Join-Path $aliasedRun 'LoaderBridgesBefore/PBZFrostEventR3/main.js') $aliasedRun
 Set-PbzLoaderBridgeTransaction $upgrade $script:pbzTransactionRun
 if ((Test-Path -LiteralPath $frost) -or !(Test-Path -LiteralPath (Join-Path $root 'mods/PBZModFeaturesR1/main.js'))) { throw 'owned Frost upgrade' }
 Assert-Hash (Join-Path $script:pbzTransactionRun 'LoaderBridgesBefore/PBZFrostEventR3/main.js') $oldHash

@@ -46,20 +46,25 @@ function Get-PbzPathIdentity([string] $Path) {
     return 'd:' + (Get-PbzTextHash ($rows -join [char]10))
 }
 
+# GetFullPath can expand a Windows 8.3 name while Join-Path preserves it.
+function Test-PbzJournalPath([string] $CanonicalPath, [string] $ExpectedPath) {
+    return $ExpectedPath -and $CanonicalPath -ieq [IO.Path]::GetFullPath($ExpectedPath)
+}
+
 function Get-PbzMoveRole([string] $Path, [string] $JournalRun) {
     Assert-Contained $Path $installRoot
     $full = [IO.Path]::GetFullPath($Path)
-    if ($full -ieq $active) { return 'runtime' }
-    if ($full -ieq $proxy) { return 'proxy' }
-    if ($full -ieq $modDirectory) { return 'mod' }
-    if ($full -ieq (Join-Path $JournalRun 'RuntimeBefore')) { return 'mod-stage' }
+    if (Test-PbzJournalPath $full $active) { return 'runtime' }
+    if (Test-PbzJournalPath $full $proxy) { return 'proxy' }
+    if (Test-PbzJournalPath $full $modDirectory) { return 'mod' }
+    if (Test-PbzJournalPath $full (Join-Path $JournalRun 'RuntimeBefore')) { return 'mod-stage' }
     $work = Join-Path $JournalRun 'Work'
-    if ($full -ieq (Join-Path $work 'Mod')) { return 'mod-stage' }
-    if ($full -ieq (Join-Path $work 'Runtime')) { return 'runtime-stage' }
-    if ($full -ieq (Join-Path $work 'Proxy.dll')) { return 'proxy-stage' }
+    if (Test-PbzJournalPath $full (Join-Path $work 'Mod')) { return 'mod-stage' }
+    if (Test-PbzJournalPath $full (Join-Path $work 'Runtime')) { return 'runtime-stage' }
+    if (Test-PbzJournalPath $full (Join-Path $work 'Proxy.dll')) { return 'proxy-stage' }
     $parent = Split-Path -Parent $full
     $leaf = Split-Path -Leaf $full
-    if ($parent -ieq $platform) {
+    if (Test-PbzJournalPath $parent $platform) {
         if ($leaf -cmatch '^\.PBZShared-stage-[a-f0-9]{32}$') { return 'mod-stage' }
         if ($leaf -cmatch '^\.PBZIntegrated-(?:stage-[a-f0-9]{32}|runtime-backup-\d{8}-\d{6}-[a-f0-9]{8})$') { return 'runtime-stage' }
         if ($leaf -cmatch '^\.PBZIntegrated-(?:proxy-[a-f0-9]{32}|proxy-backup-\d{8}-\d{6}-[a-f0-9]{8})\.dll$') { return 'proxy-stage' }
@@ -68,23 +73,23 @@ function Get-PbzMoveRole([string] $Path, [string] $JournalRun) {
     if ($leaf.EndsWith('.yanwu-r8-backup')) {
         $name = $leaf.Substring(0,$leaf.Length-'.yanwu-r8-backup'.Length)
         if ($name -cin (@(Get-PbzMingzhuAssetNames) + @(Get-PbzArenaComponentNames | Where-Object { $_ -notmatch '^PBZArena(StatusHud|HudData)' })) -and
-            $full -ieq ((Get-PbzMapTarget $mapsFolder $name) + '.yanwu-r8-backup')) { return 'legacy-park:'+$name }
+            (Test-PbzJournalPath $full ((Get-PbzMapTarget $mapsFolder $name) + '.yanwu-r8-backup'))) { return 'legacy-park:'+$name }
     }
-    if ($parent -ieq $mapsFolder -and $leaf -cmatch '^\.PBZArenaMap-[a-f0-9]{32}\.tmp$') { return 'map-stage' }
+    if ((Test-PbzJournalPath $parent $mapsFolder) -and $leaf -cmatch '^\.PBZArenaMap-[a-f0-9]{32}\.tmp$') { return 'map-stage' }
     if ($leaf -cin @(Get-PbzManagedMapNames)) {
-        if ($parent -ieq (Join-Path $work 'Maps')) { return 'map-stage:' + $leaf }
-        if ($full -ieq (Get-PbzMapTarget $mapsFolder $leaf)) { return 'map:' + $leaf }
-        if ($parent -ieq (Join-Path $JournalRun 'MapsBefore')) { return 'map-backup:' + $leaf }
+        if (Test-PbzJournalPath $parent (Join-Path $work 'Maps')) { return 'map-stage:' + $leaf }
+        if (Test-PbzJournalPath $full (Get-PbzMapTarget $mapsFolder $leaf)) { return 'map:' + $leaf }
+        if (Test-PbzJournalPath $parent (Join-Path $JournalRun 'MapsBefore')) { return 'map-backup:' + $leaf }
     }
     foreach ($id in $pbzLoaderBridgeIds) {
-        if ($full -ieq (Join-Path $installRoot "ProjectPBZ/PBZModLoader/mods/$id/main.js")) { return 'bridge:' + $id }
-        if ($full -ieq (Join-Path $JournalRun "LoaderBridgesBefore/$id/main.js")) { return 'bridge-backup:' + $id }
-        if ($full -ieq (Join-Path $work "LoaderBridges/$id/main.js")) { return 'bridge-stage:' + $id }
+        if (Test-PbzJournalPath $full (Join-Path $installRoot "ProjectPBZ/PBZModLoader/mods/$id/main.js")) { return 'bridge:' + $id }
+        if (Test-PbzJournalPath $full (Join-Path $JournalRun "LoaderBridgesBefore/$id/main.js")) { return 'bridge-backup:' + $id }
+        if (Test-PbzJournalPath $full (Join-Path $work "LoaderBridges/$id/main.js")) { return 'bridge-stage:' + $id }
     }
     foreach ($relative in $pbzBundledLoaderFiles) {
-        if ($full -ieq (Join-Path $platform $relative)) { return 'loader:' + $relative }
-        if ($full -ieq (Join-Path $JournalRun ('LoaderBefore/' + $relative))) { return 'loader-backup:' + $relative }
-        if ($full -ieq (Join-Path $work ('Loader/' + $relative))) { return 'loader-stage:' + $relative }
+        if (Test-PbzJournalPath $full (Join-Path $platform $relative)) { return 'loader:' + $relative }
+        if (Test-PbzJournalPath $full (Join-Path $JournalRun ('LoaderBefore/' + $relative))) { return 'loader-backup:' + $relative }
+        if (Test-PbzJournalPath $full (Join-Path $work ('Loader/' + $relative))) { return 'loader-stage:' + $relative }
     }
     Stop-PbzInstall 'RECOVERY_UNSAFE' '恢复记录包含无法核对的路径。请保留备份并导出诊断。'
 }
@@ -113,18 +118,20 @@ function Assert-PbzJournalMove([string] $From, [string] $To, [string] $JournalRu
 function Get-PbzJournalBackup([string] $Target, [string] $JournalRun) {
     Assert-Contained $Target $installRoot
     $full = [IO.Path]::GetFullPath($Target)
-    if ($full -ieq $save) { return Join-Path $JournalRun 'Before.sav' }
-    if ($full -ieq $statePath) { return Join-Path $JournalRun 'InstallState.json' }
-    if ($full -ieq $privatePath) { return Join-Path $JournalRun 'PrivateSlots.json' }
-    if ($full -ieq (Join-Path $preferences 'PBZLoadout.tsv') -or $full -ieq (Join-Path $profile 'PBZChallengeHistory.tsv') -or
-        $full -ieq (Join-Path $profile 'PBZIntegratedProfile.txt') -or $full -ieq (Join-Path $preferences '.PBZTestArenaArenaPrefs-owner') -or
-        ((Split-Path -Parent $full) -ieq (Join-Path $profile 'ChallengeReports') -and
+    if (Test-PbzJournalPath $full $save) { return Join-Path $JournalRun 'Before.sav' }
+    if (Test-PbzJournalPath $full $statePath) { return Join-Path $JournalRun 'InstallState.json' }
+    if (Test-PbzJournalPath $full $privatePath) { return Join-Path $JournalRun 'PrivateSlots.json' }
+    if ((Test-PbzJournalPath $full (Join-Path $preferences 'PBZLoadout.tsv')) -or
+        (Test-PbzJournalPath $full (Join-Path $profile 'PBZChallengeHistory.tsv')) -or
+        (Test-PbzJournalPath $full (Join-Path $profile 'PBZIntegratedProfile.txt')) -or
+        (Test-PbzJournalPath $full (Join-Path $preferences '.PBZTestArenaArenaPrefs-owner')) -or
+        ((Test-PbzJournalPath (Split-Path -Parent $full) (Join-Path $profile 'ChallengeReports')) -and
             (Split-Path -Leaf $full) -cmatch '^[A-Za-z0-9_-]+\.json$')) {
         return '' # Migration only copies into previously empty destinations.
     }
     foreach ($id in $pbzLoaderBridgeIds) {
         $bridge = Join-Path $installRoot "ProjectPBZ/PBZModLoader/mods/$id/main.js"
-        if ($full -ieq $bridge) { return Join-Path $JournalRun "LoaderBridgesBefore/$id/main.js" }
+        if (Test-PbzJournalPath $full $bridge) { return Join-Path $JournalRun "LoaderBridgesBefore/$id/main.js" }
     }
     Stop-PbzInstall 'RECOVERY_UNSAFE' '恢复记录包含不受支持的文件替换。请保留备份并导出诊断。'
 }
