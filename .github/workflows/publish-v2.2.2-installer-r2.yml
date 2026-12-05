@@ -1,0 +1,44 @@
+name: Publish the 2.2.2 R2 installer
+
+on:
+  push:
+    branches:
+      - release/publish-v2.2.2
+    paths:
+      - .github/workflows/publish-v2.2.2-installer-r2.yml
+      - tools/repack_installer_v2_2_2_r2.py
+      - tools/publish_installer_v2_2_2_r2.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yingjing-yanwu-publish-v2.2.2
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Serenoche/Yingjing-yanwu' && github.ref == 'refs/heads/release/publish-v2.2.2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: reviewed-source
+          ref: d9c2225b96881635e9a90bbd0c52c9c86150e59c
+          persist-credentials: false
+      - name: Rebuild from the verified public package
+        run: |
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --output original.zip \
+            https://github.com/Serenoche/Yingjing-yanwu/releases/download/v2.2.2/yingjing-yanwu-v2.2.2-windows-x64.zip
+          python3 tools/repack_installer_v2_2_2_r2.py original.zip reviewed-source/src/installer/PBZInstallRecovery.ps1 out
+      - name: Verify the reviewed inventory and publish the revised installer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/publish_installer_v2_2_2_r2.py out
