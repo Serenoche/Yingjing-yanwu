@@ -63,7 +63,7 @@ function Combat.entry(plan,number)
     local entry={id="dream_blueprint_floor_"..number,name=plan.name,category="bloody-palace",
         categoryName="造梦",stages={},limit=f.limit,rest=f.rest}
     for i,wave in ipairs(f.waves) do
-        local stage={name=("第 %d 波"):format(i),members={},enemyCycle=0,regularMobs=true,blueprint=true}
+        local stage={name=("第 %d 波"):format(i),members={},enemyCycle=f.enemyCycle,regularMobs=true,blueprint=true}
         for _,slot in ipairs(wave) do
             local source=assert(enemies[slot.id],"蓝图敌人不存在："..slot.id)
             local member={id=source.id,name=source.name,classPath=source.classPath,regularMob=source.regularMob,
@@ -75,7 +75,7 @@ function Combat.entry(plan,number)
         end
         entry.stages[i]=stage
     end
-    return entry,0,f.rest
+    return entry,f.enemyCycle,f.rest
 end
 
 function Combat.runPath(base,plan)
@@ -86,7 +86,7 @@ end
 -- collision must never adopt or discard progress from another blueprint.
 function Combat.identity(path,plan,create)
     local fileName=path..".rules"
-    local expected=Model.encode({name="rules",total=plan.total,floors=plan.floors})
+    local expected=Model.encode(plan,"rules")
     local file,reason,code=io.open(fileName,"rb")
     if file then
         local bytes=file:read(#expected+1)

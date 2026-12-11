@@ -63,3 +63,30 @@ are not supplied here. The separate art metadata may refer to local image files
 or native textures; absent files must remain absent or be supplied locally by a
 user who has the right to use them. Never substitute unrelated portraits or
 claim a missing local preset is available.
+
+## Duel practice moves in 2.3.0
+
+The shipped `PracticeMoveData.lua` contains the move choices used by F2.
+To rebuild it, supply four local exports from the same client build in one
+directory. `ai-configs.json` contains AI configurations and tactical pools,
+`behavior-trees.json` contains the trees reached by enabled attack strategies,
+`abilities.json` contains their offensive ability classes and
+`practice-marker-sources.json.gz` contains the supplemental classes, cue actions
+and subtrees used to resolve telegraphs. The runtime loads only the generated Lua.
+
+```powershell
+python tools/data/practice_moves/make_move_catalog.py --input-dir C:/LocalModInputs/PracticeMoves --output src/runtime/release_210/checkpoint/PracticeMoveData.lua
+```
+
+When preparing new exports, `--format behavior-paths` lists the trees referenced
+by `ai-configs.json`. After exporting those trees, `--format ability-paths` lists
+the offensive classes referenced by the enabled trees and pools. Use a separate
+JSON output path for each list.
+
+The stock cue regressions use the same local exports. The name, marker and
+missing-input tests can run independently.
+
+```powershell
+$env:PBZ_PRACTICE_INPUTS = 'C:/LocalModInputs/PracticeMoves'
+python -m unittest discover -s tools/data/practice_moves
+```

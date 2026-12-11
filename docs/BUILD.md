@@ -106,7 +106,7 @@ python tools/assemble_checkpoint_210.py --base "local-inputs/YingjingYanwu-2.0.3
   --stage build/checkpoint-210 --native build/checkpoint --installer build/installer --output dist/yingjing-yanwu-210
 ```
 
-内测组装默认读取 `RELEASE_PROFILE.json` 中的 `ue4ss.development`，正式组装使用 `--channel release` 和 `ue4ss.release`。2.2.2 两个通道均使用 UE4SS 4.0.0（`30afe5ff`）。将官方 `UE4SS_v4.0.0.zip` 放在 `local-inputs/`，或用 `--ue4ss-zip` 指定路径。组装器核对整个 ZIP 的 SHA-256，并从基础发行包校验并复制 PBZ 专用的字段布局、两份扫描签名和 MOD 启用文件。`BuildProvenance.json` 记录实际组装的版本。
+内测组装默认读取 `RELEASE_PROFILE.json` 中的 `ue4ss.development`，正式组装使用 `--channel release` 和 `ue4ss.release`。2.3.0 两个通道均使用 UE4SS 4.0.0（`30afe5ff`）。将官方 `UE4SS_v4.0.0.zip` 放在 `local-inputs/`，或用 `--ue4ss-zip` 指定路径。组装器核对整个 ZIP 的 SHA-256，并从基础发行包校验并复制 PBZ 专用的字段布局、两份扫描签名和 MOD 启用文件。`BuildProvenance.json` 记录实际组装的版本。
 
 安装器可保留现有共用前置，实际加载器版本以该次 `UE4SS.log` 为准。
 

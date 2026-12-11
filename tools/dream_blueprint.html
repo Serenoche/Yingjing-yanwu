@@ -24,7 +24,11 @@ body{margin:0}
 <div id="free-dream" lang="zh-CN" aria-label="造梦编辑器">
   <header><div><small>影境演武　／　浊梦</small><h2>造梦</h2></div><nav aria-label="蓝图操作"><button id="fd-tab-write" aria-pressed="true" type="button">编排挑战</button><button id="fd-tab-read" aria-pressed="false" type="button">读取种子</button></nav></header>
   <section id="fd-write" aria-label="蓝图编辑器">
-    <div class="fd-setup"><label>蓝图名称<input id="fd-name" type="text"></label><label>挑战总层数<input id="fd-total" type="number" min="1" step="1"></label></div>
+    <div class="fd-setup">
+      <label>蓝图名称<input id="fd-name" type="text"></label>
+      <label>挑战总层数<input id="fd-total" type="number" min="1" step="1"></label>
+      <label>玩家轮回<select id="fd-player-cycle"></select></label>
+    </div>
     <div class="fd-layout">
       <aside><div class="fd-line"><h3>楼层顺序</h3><small id="fd-index-label"></small></div><div id="fd-floors" class="fd-stack"></div>
         <div class="fd-nav"><button type="button" id="fd-prev">上页</button><button type="button" id="fd-next">下页</button></div>
@@ -32,7 +36,7 @@ body{margin:0}
       </aside>
       <section class="fd-panel" aria-label="本层设置">
         <div class="fd-line"><h3 id="fd-title"></h3><div class="fd-nav"><button type="button" id="fd-up">上移</button><button type="button" id="fd-down">下移</button></div></div>
-        <div class="fd-grid"><label>本层限时（秒，0 为不限时）<input type="number" id="fd-limit" min="0" step="any"></label><label class="fd-check"><input type="checkbox" id="fd-rest">清层后补给</label></div>
+        <div class="fd-grid"><label>本层敌人轮回<select id="fd-enemy-cycle"></select></label><label>本层限时（秒，0 为不限时）<input type="number" id="fd-limit" min="0" step="any"></label><label class="fd-check"><input type="checkbox" id="fd-rest">清层后补给</label></div>
         <div class="fd-subhead"><h4>波次</h4><div class="fd-nav"><button type="button" id="fd-add-wave">＋ 加一波</button><button type="button" id="fd-del-wave">移除本波</button></div></div>
         <div id="fd-waves" class="fd-chips" aria-label="选择波次"></div>
         <div class="fd-subhead"><h4 id="fd-unit-label">同波敌人</h4><div class="fd-nav"><button type="button" id="fd-add-unit">＋ 添加敌人</button><button type="button" id="fd-del-unit">移除该组</button></div></div>
@@ -251,16 +255,30 @@ body{margin:0}
   const catalog = catalogRows.map(([wire,id,name,group]) => ({id,name,kind:kinds[group],wire}));
   const entries = new Map(catalog.map(x => [x.id,x]));
   const byWire = new Map(catalog.map(x => [x.wire,x]));
+  const defaultCycle = 3, maxCycle = 6;
+  const legacyPlayerCycle = 3, legacyEnemyCycle = 0;
   const newSlot = () => ({id:'M001',qty:1,pressure:null,recovery:null});
-  const defaultFloor = () => ({limit:0,rest:false,waves:[[newSlot()]]});
-  const standard = JSON.stringify(defaultFloor());
+  const defaultFloor = () => ({enemyCycle:defaultCycle,limit:0,rest:false,waves:[[newSlot()]]});
+  function inheritedCycle(plan,n) {
+    if (plan.cycleTotal!==undefined && n>plan.cycleTotal) return defaultCycle;
+    const runs=plan.cycleRuns;
+    if (!runs) return plan.enemyCycle===undefined ? legacyEnemyCycle : plan.enemyCycle;
+    let lo=0,hi=runs.length-1;
+    while(lo<hi) {
+      const mid=Math.ceil((lo+hi)/2);
+      if(runs[mid].start<=n) lo=mid; else hi=mid-1;
+    }
+    return runs[lo].cycle;
+  }
   function floorAt(plan,n) {
-    const floor = Object.hasOwn(plan.floors,String(n)) ? plan.floors[n] : defaultFloor();
-    return JSON.parse(JSON.stringify(floor));
+    assert(positiveInt(n) && n<=plan.total,'楼层编号超出蓝图范围。');
+    const floor = plan.floors[n], result=floor ? JSON.parse(JSON.stringify(floor)) : defaultFloor();
+    result.enemyCycle=floor?.enemyCycle ?? inheritedCycle(plan,n);
+    return result;
   }
   function demo() {
     const slot = (id,qty,pressure=null,recovery=null) => ({id,qty,pressure,recovery});
-    return {name:'虎关三试',total:3,floors:{
+    return {name:'虎关三试',total:3,playerCycle:defaultCycle,enemyCycle:defaultCycle,floors:{
       1:{limit:90,rest:false,waves:[
         [slot('E039',1,null,{delay:1.5,rate:12}),slot('M012',2)],
         [slot('BP_Monster_LeiDang',1,{mode:'minimum',value:40},{delay:2,rate:8}),slot('M001',3)]
@@ -274,17 +292,38 @@ body{margin:0}
   }
   function positiveInt(n) { return Number.isSafeInteger(n) && n>0; }
   function seconds(n) { return typeof n==='number' && Number.isFinite(n) && n>=0; }
+  function isCycle(n) { return Number.isInteger(n) && n>=0 && n<=maxCycle; }
+  function isDefaultEncounter(floor) {
+    if (floor.limit!==0 || floor.rest || floor.waves.length!==1 || floor.waves[0].length!==1) return false;
+    const s=floor.waves[0][0];
+    return s.id==='M001' && s.qty===1 && !s.pressure && !s.recovery;
+  }
   function normalize(plan) {
     assert(plan && typeof plan.name==='string','请填写蓝图名称。');
     const name=plan.name.replace(/^[\t-\r ]+|[\t-\r ]+$/g,'');
     assert(name && [...name].length<=96 && !/[\u0000-\u001f\u007f]/.test(name),'蓝图名称须为 1 至 96 字。');
     assert(positiveInt(plan.total),'挑战总层数须为正整数。');
+    const playerCycle=plan.playerCycle===undefined ? legacyPlayerCycle : plan.playerCycle;
+    const enemyCycle=plan.enemyCycle===undefined ? legacyEnemyCycle : plan.enemyCycle;
+    assert(isCycle(playerCycle),'玩家轮回须为 0 至 6 的整数。');
+    assert(isCycle(enemyCycle),'敌人轮回须为 0 至 6 的整数。');
+    const {cycleTotal,cycleRuns}=plan;
+    if(cycleTotal!==undefined) assert(positiveInt(cycleTotal),'楼层轮回范围无效。');
+    if(cycleRuns!==undefined) {
+      assert(Array.isArray(cycleRuns) && cycleRuns.length && cycleRuns[0]?.start===1,'楼层轮回索引无效。');
+      for(let i=0;i<cycleRuns.length;i++) {
+        const r=cycleRuns[i], prev=cycleRuns[i-1];
+        assert(r && positiveInt(r.start) && r.start<=(cycleTotal??plan.total) && isCycle(r.cycle) &&
+          (!prev || (r.start>prev.start && r.cycle!==prev.cycle)),'楼层轮回配置无效。');
+      }
+    }
     assert(plan.floors && typeof plan.floors==='object' && !Array.isArray(plan.floors),'楼层数据无效。');
     const floors={};
     for (const [key,raw] of Object.entries(plan.floors).sort(([a],[b])=>Number(a)-Number(b))) {
       const n=Number(key), label='第 '+key+' 层';
       assert(positiveInt(n) && n<=plan.total && String(n)===key,'楼层编号超出设定的总层数。');
       assert(raw && seconds(raw.limit) && typeof raw.rest==='boolean',label+'的限时或补给配置无效。');
+      assert(raw.enemyCycle===undefined || isCycle(raw.enemyCycle),label+'的敌人轮回须为 0 至 6 的整数。');
       assert(Array.isArray(raw.waves) && raw.waves.length,label+'至少要有一波敌人。');
       const waves=raw.waves.map((wave,i)=>{
         const here=label+'第 '+(i+1)+' 波';
@@ -308,9 +347,26 @@ body{margin:0}
         });
       });
       const floor={limit:raw.limit,rest:raw.rest,waves};
-      if(JSON.stringify(floor)!==standard) floors[key]=floor;
+      if(raw.enemyCycle!==undefined && raw.enemyCycle!==inheritedCycle(plan,n)) floor.enemyCycle=raw.enemyCycle;
+      if(floor.enemyCycle!==undefined || !isDefaultEncounter(floor)) floors[key]=floor;
     }
-    return {name,total:plan.total,floors};
+    return {name,total:plan.total,playerCycle,enemyCycle,cycleTotal,cycleRuns,floors};
+  }
+  function cycleRanges(plan) {
+    const points=new Set([1]);
+    for(const run of plan.cycleRuns??[]) if(run.start<=plan.total) points.add(run.start);
+    if(plan.cycleTotal!==undefined && plan.cycleTotal<plan.total) points.add(plan.cycleTotal+1);
+    for(const [key,floor] of Object.entries(plan.floors)) {
+      if(floor.enemyCycle===undefined) continue;
+      const n=Number(key);points.add(n);
+      if(n<plan.total) points.add(n+1);
+    }
+    const ranges=[];
+    for(const n of [...points].sort((a,b)=>a-b)) {
+      const cycle=plan.floors[n]?.enemyCycle ?? inheritedCycle(plan,n);
+      if(!ranges.length || ranges[ranges.length-1].cycle!==cycle) ranges.push({start:n,cycle});
+    }
+    return ranges;
   }
   function crc32(bytes) {
     let crc=0xffffffff;
@@ -322,7 +378,11 @@ body{margin:0}
   }
   const prefix='ZM-P2-', transferLimit=1024*1024;
   function encode(input) {
-    const plan=normalize(input), bytes=[1,1];
+    const plan=normalize(input), bytes=[1];
+    const ranges=cycleRanges(plan);
+    if (ranges.length>1) bytes.push(3,plan.playerCycle);
+    else if (plan.playerCycle===legacyPlayerCycle && ranges[0].cycle===legacyEnemyCycle) bytes.push(1);
+    else bytes.push(2,plan.playerCycle,ranges[0].cycle);
     function integer(n) {
       while(n>=128) {bytes.push((n%128)+128);n=Math.floor(n/128);}
       bytes.push(n);
@@ -333,7 +393,11 @@ body{margin:0}
     }
     const name=new TextEncoder().encode(plan.name);
     integer(name.length);bytes.push(...name);integer(plan.total);
-    const changes=Object.entries(plan.floors).sort(([a],[b])=>Number(a)-Number(b));
+    if(ranges.length>1) {
+      integer(ranges.length);
+      for(const run of ranges) {integer(run.start);bytes.push(run.cycle);}
+    }
+    const changes=Object.entries(plan.floors).filter(([,floor])=>!isDefaultEncounter(floor)).sort(([a],[b])=>Number(a)-Number(b));
     integer(changes.length);
     for(const [key,floor] of changes) {
       integer(Number(key));real(floor.limit);bytes.push(Number(floor.rest));integer(floor.waves.length);
@@ -383,14 +447,26 @@ body{margin:0}
       assert(tag===1 && offset+8<=bytes.length,'数值编码无效。');
       const n=new DataView(bytes.buffer).getFloat64(offset);offset+=8;return n;
     }
-    assert(byte()===1 && byte()===1,'需要与种子匹配的规则和敌人目录版本。');
+    assert(byte()===1,'需要与种子匹配的规则和敌人目录版本。');
+    const rulesVersion=byte();
+    assert([1,2,3].includes(rulesVersion),'需要与种子匹配的规则和敌人目录版本。');
+    const playerCycle=rulesVersion>=2 ? byte() : legacyPlayerCycle;
+    const enemyCycle=rulesVersion===2 ? byte() : rulesVersion===1 ? legacyEnemyCycle : defaultCycle;
     const size=integer();
     assert(size>0 && size<=384 && size<=bytes.length-offset,'名称数据无效。');
     let name;
     try {name=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(offset,offset+size));}
     catch {throw Error('名称编码无效。');}
     offset+=size;
-    const total=integer(), count=integer(), floors={};
+    const total=integer(), floors={};
+    let cycleRuns;
+    if(rulesVersion===3) {
+      const length=integer();
+      assert(length>=2 && length<=total && length<=(bytes.length-offset)/2,'楼层轮回索引无效。');
+      cycleRuns=[];
+      for(let i=0;i<length;i++) cycleRuns.push({start:integer(),cycle:byte()});
+    }
+    const count=integer();
     assert(count<=total && count<=bytes.length-offset,'楼层索引无效。');
     for(let i=0;i<count;i++) {
       const n=integer(),limit=real(),rest=byte(),numWaves=integer();
@@ -411,11 +487,11 @@ body{margin:0}
       floors[n]={limit,rest:Boolean(rest),waves};
     }
     assert(offset===bytes.length,'种子末尾有多余数据。');
-    const plan=normalize({name,total,floors});
+    const plan=normalize({name,total,playerCycle,enemyCycle,cycleRuns,cycleTotal:total,floors});
     assert(encode(plan)===code,'种子格式无效，请重新复制。');
     return plan;
   }
-  window.DreamBlueprintModel={catalog,newSlot,defaultFloor,floorAt,demo,normalize,encode,decode};
+  window.DreamBlueprintModel={catalog,maxCycle,newSlot,defaultFloor,floorAt,demo,normalize,encode,decode};
 })();
 </script>
 <script>
@@ -490,13 +566,14 @@ body{margin:0}
     const wave=f.waves[waveIndex]; slotIndex=Math.max(0,Math.min(slotIndex,wave.length-1));
     const slot=wave[slotIndex];
     el('name').value=draft.name; el('total').value=draft.total; el('jump').value=selected;
+    el('player-cycle').value=String(draft.playerCycle); el('enemy-cycle').value=String(f.enemyCycle);
     el('title').textContent='第 '+selected+' 层'; el('index-label').textContent='共 '+draft.total+' 层';
     el('limit').value=f.limit; el('rest').checked=f.rest;
     const list=el('floors'); list.replaceChildren();
     for(let n=page*pageSize+1;n<=Math.min(draft.total,(page+1)*pageSize);n++){
       const floor=model.floorAt(draft,n), b=addChip(list,'',n===selected,()=>chooseFloor(n));
       b.className='fd-floor';const num=document.createElement('b'),label=document.createElement('span');
-      num.textContent=String(n).padStart(2,'0');label.textContent=nameOf(floor.waves[0][0].id)+' · '+floor.waves.length+' 波';
+      num.textContent=String(n).padStart(2,'0');label.textContent=floor.enemyCycle+' 轮回 · '+nameOf(floor.waves[0][0].id)+' · '+floor.waves.length+' 波';
       b.append(num,label);
     }
     el('prev').hidden=el('next').hidden=draft.total<=pageSize;
@@ -537,6 +614,17 @@ body{margin:0}
   listen('tab-write',()=>view(false));listen('tab-read',()=>view(true));
   bind('name','input',()=>{draft.name=el('name').value;el('export').hidden=true;el('message').textContent='';});
   bind('name','change',store);
+  for (const id of ['player-cycle','enemy-cycle']) {
+    const control=el(id);
+    for (let cycle=0;cycle<=model.maxCycle;cycle++) {
+      const option=document.createElement('option');
+      option.value=String(cycle);
+      option.textContent=cycle+' 轮回';
+      control.append(option);
+    }
+  }
+  bind('player-cycle','change',()=>{draft.playerCycle=Number(el('player-cycle').value);dirty();});
+  bind('enemy-cycle','change',()=>updateFloor(f=>{f.enemyCycle=Number(el('enemy-cycle').value);}));
   bind('total','change',resize);
   bind('total','keydown',e=>{if(e.key==='Enter'){e.preventDefault();resize();}});
   function jump() {
@@ -577,7 +665,7 @@ body{margin:0}
   }
   function inspect(n) {
     const f=model.floorAt(incoming,n);
-    el('read-index').value=n;el('read-floor').textContent='第 '+n+' 层 · '+timerText(f.limit)+(f.rest?' · 清层补给':'');
+    el('read-index').value=n;el('read-floor').textContent='第 '+n+' 层 · 敌人轮回 '+f.enemyCycle+' · '+timerText(f.limit)+(f.rest?' · 清层补给':'');
     const list=el('read-waves');list.replaceChildren();
     f.waves.forEach((wave,i)=>{
       const title=document.createElement('strong');title.textContent='第 '+(i+1)+' 波';list.append(title);
@@ -591,7 +679,8 @@ body{margin:0}
     clearRead();
     try {
       incoming=model.decode(el('input').value);el('preview').hidden=false;
-      el('read-title').textContent=incoming.name;el('read-count').textContent='共 '+incoming.total+' 层';
+      el('read-title').textContent=incoming.name;
+      el('read-count').textContent='共 '+incoming.total+' 层 · 玩家轮回 '+incoming.playerCycle;
       el('start').disabled=false;inspect(1);
     } catch(e){el('error').textContent=e.message;}
   }
@@ -607,7 +696,7 @@ body{margin:0}
     el('sim').hidden=false;el('clear').hidden=el('time').hidden=status!=='running';el('start').disabled=status==='running';
     if(status==='won'){el('sim-title').textContent='蓝图通关';el('sim-detail').textContent='已完成 '+incoming.total+' / '+incoming.total+' 层。';return;}
     const f=model.floorAt(incoming,floor), remaining=f.limit ? Math.max(0,f.limit-elapsed) : null;
-    el('sim-title').textContent='第 '+floor+' / '+incoming.total+' 层 · 第 '+(wave+1)+' / '+f.waves.length+' 波';
+    el('sim-title').textContent='第 '+floor+' / '+incoming.total+' 层 · 敌人轮回 '+f.enemyCycle+' · 第 '+(wave+1)+' / '+f.waves.length+' 波';
     if(status==='lost'){el('sim-detail').textContent='本层限时已耗尽，挑战结束。';return;}
     el('sim-detail').textContent=(remaining===null ? '本层不限时':'本层剩余 '+remaining+' 秒')+'　'+describeWave(f.waves[wave]);
     el('clear').textContent=wave+1<f.waves.length?'清除本波':floor<incoming.total?'清层并进入下一层':'完成末层';

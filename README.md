@@ -4,6 +4,16 @@
 
 An unofficial Phantom Blade Zero arena mod with testing, practice, boss challenges, the 101-floor Dream Palace, and shareable player-built Dream Palace challenges.
 
+## 2.3.0 更新
+
+在「练习模式 → 对决」进场后按 **F2**，从当前首领的单招或连招中选一招反复练习。练习和挑战结算时，「更换目标」会打开与场内铃铛相同的演武设置总览。
+
+在演武中更换装备后，关闭原版 **Esc 系统菜单** 即可记住当前装备栏，供下次重试或进入演武时恢复。
+
+造梦蓝图可以逐层设置敌人轮回，范围为 0～6。玩家轮回对整张蓝图生效。新建蓝图的玩家和各层敌人默认都是 3 轮回。旧蓝图保留原有难度和续打进度。
+
+[下载 2.3.0 安装包](https://github.com/Serenoche/Yingjing-yanwu/releases/tag/v2.3.0) · [完整更新说明](docs/RELEASE_NOTES_2.3.0.md)
+
 ## 2.2.2 更新
 
 - 游戏界面设为英文时，演武标题入口和主要菜单使用英文。场地名经术语审校，长标题会按可用宽度缩放。
@@ -86,7 +96,7 @@ An unofficial Phantom Blade Zero arena mod with testing, practice, boss challeng
 
 ## 获取与构建
 
-这是 **影境演武 2.2.2 源码仓库**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
+这是 **影境演武 2.3.0 正式版源码**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
 
 浊梦结算配乐调用玩家本机的《赤黑诀别》。新增素材优先调用游戏原版资源或使用自制素材，见 [发行素材约定](docs/SOURCE_SCOPE.md#发行素材)。
 

@@ -1171,6 +1171,42 @@ function Home.openTrainingTarget(pawn, controller, mobId, onChange)
     end, true)
 end
 
+function Home.openPracticeMoves(pawn, controller, owner, data, choose)
+    Locale.refresh(true)
+    local world = checked(require("SceneArena").runtimeWorld(pawn), "招式练习场景未就绪")
+    checked(controller, "找不到招式练习控制器")
+    local session = { menu = pawn, controller = controller, arenaWorld = world:GetAddress(),
+        practiceOwner = owner, onStart = function(result) choose(result.move) end,
+        buttons = {}, pulses = {}, actions = {}, bindings = {} }
+    local function leave() Home.closePracticeMoves(owner) end
+    return openPage(session, function()
+        session.page = { title = "", body = "", labels = { "", "" }, actions = {}, focus = 1,
+            back = leave, mount = function(screen)
+                return require("PracticeMoveUI").open(session, screen, data,
+                    function(move)
+                        if current == session and not session.starting and not session.practiceCloseRequested then
+                            finish(session, { move = move })
+                        end
+                    end, leave)
+            end }
+    end)
+end
+
+function Home.isPracticeMoveOpen(owner)
+    return current ~= nil and current.practiceOwner == owner
+end
+
+function Home.closePracticeMoves(owner)
+    if Home.isPracticeMoveOpen(owner) then Home.close() end
+end
+
+function Home.requestPracticeMoveClose(owner)
+    if not Home.isPracticeMoveOpen(owner) then return true end
+    if valid(current.modal) then Home.close(); return true end
+    current.practiceCloseRequested = true
+    return false
+end
+
 function Home.prompt(controller, settlement, onExit)
     Locale.refresh(true)
     local world = checked(require("SceneArena").runtimeWorld(controller), "血宫界面场景未就绪")
@@ -1277,6 +1313,7 @@ function Home.update(gameplay)
             attachIfReady(session)
         end
         if current ~= session or session.starting or not valid(session.modal) then return end
+        if session.practiceCloseRequested then Home.close(); return end
         local wasBackHeld = session.backHeld
         if session.router then session.backHeld = require("DreamPalaceUI").backHeld(session.router) end
         local backPressed = session.backHeld and not wasBackHeld

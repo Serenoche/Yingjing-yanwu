@@ -134,9 +134,11 @@ function Palace.new(path, ownsArena, deferCleanup, loadoutPath, ownsLoadout, adm
     local blueprint = admission and admission.blueprint
     local tier = not blueprint and admission and assert(Dream.tier(admission.tier), Dream.name .. "难度无效") or nil
     local testRange = not blueprint and Progress.testRange or nil
+    local playerCycle = tier and tier.cycle or Progress.playerCycle
     if blueprint then
         assert(path == Blueprint.runPath(admission.base, blueprint), "蓝图存点命名空间错误")
         Blueprint.identity(path, blueprint, true)
+        playerCycle = require("DreamBlueprintModel").cycles(blueprint)
     end
     return setmetatable({ path = path, ownsArena = ownsArena, deferCleanup = deferCleanup,
         loadoutPath = loadoutPath, ownsLoadout = ownsLoadout,
@@ -147,7 +149,7 @@ function Palace.new(path, ownsArena, deferCleanup, loadoutPath, ownsLoadout, adm
         entryCheckpoint = admission and admission.checkpoint, warmupEquipment = admission and admission.warmupEquipment,
         projectedLoadout = admission and admission.projectedLoadout,
         returnToArenaMenu = admission and admission.returnToArenaMenu,
-        playerCycle = blueprint and 3 or tier and tier.cycle or Progress.playerCycle, difficulty = blueprint and 3 or tier and 3 or Progress.difficulty,
+        playerCycle = playerCycle, difficulty = blueprint and 3 or tier and 3 or Progress.difficulty,
         floor = testRange and testRange.first or 1, cleared = 0, milliseconds = 0, rewardMilliseconds = 0, combatBonus = 0,
         rewards = {}, state = "preparing" }, Palace)
 end
@@ -523,7 +525,9 @@ function Palace:prepareAtBell(challenge, gameplay, pawn, now)
         local native = StaticFindObject("/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary")
         assert(valid(native) and native:GetGameCycle(pawn) == self.playerCycle, "血宫测试档轮回不匹配")
         self.menu = Menu.new(pawn, controller, function() return not self.closed and self.ownsArena() end,
-            function() return self:exitProgress() end)
+            function() return self:exitProgress() end, self.loadoutPath and function(player)
+                if self.loadout then self.loadout:remember(player) end
+            end)
         self.pawn, self.pawnAddress = pawn, pawn:GetAddress()
         if self.tier then self.shachiTalentModel = Balance.readPlayerTalentModel(pawn, self.tier.cycle * 5) end
         self.music = Music.new(gameplay, pawn)

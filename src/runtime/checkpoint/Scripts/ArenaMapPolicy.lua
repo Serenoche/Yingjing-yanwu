@@ -9,6 +9,7 @@ local GAMEPLAY = "/Script/Engine.Default__GameplayStatics"
 local FORBIDDEN = 0x08023630
 local MAP = "Map"
 local SYSTEM_SCREEN = "W_Systembase_C"
+local SYSTEM_DESTRUCT = "/Game/PBZContent/UI/UINew/System/W_Systembase.W_Systembase_C:Destruct"
 local SYSTEM_TABS = { MAP, "Quest", "Character", "Inventory", "Literature", "System" }
 local COLLAPSED = 1
 local HOOKS = { ROOT .. ":InitWidget", ROOT .. ":OpenByTabID", ROOT .. ":SelectTab", TABS .. ":RegisterTabs" }
@@ -74,6 +75,37 @@ end
 function Session:rootMatches(root)
     return clean(root) and clean(self.rootClass) and root:IsA(self.rootClass)
         and uiWorld(root) == self.world and same(root:GetOwningPlayer(),self.controller)
+end
+function Session:systemMenuDestruct(context)
+    if self.closed then return end
+    local root = unwrap(context)
+    if not valid(root) then return end
+    local id = root:GetAddress()
+    local expected = self.openSystemMenus[id]
+    if not expected or root:GetFullName() ~= expected then return end
+    self.openSystemMenus[id] = nil
+    if self:active() and self:rootMatches(root) then
+        self.onSystemMenuClosed(self.pawn)
+    end
+end
+function Session:watchSystemMenuClose(root)
+    if not self.onSystemMenuClosed then return end
+    local ok, failure = pcall(function()
+        if name(root:GetClass():GetFName()) ~= SYSTEM_SCREEN then return end
+        if not self.systemCloseHook then
+            -- The opening root has loaded its blueprint. Its Destruct is the
+            -- common exit after both the native pop and the close animation.
+            local pre, post = RegisterHook(SYSTEM_DESTRUCT, function(context)
+                local done, reason = pcall(self.systemMenuDestruct, self, context)
+                if not done then print("[PBZSystemMenu] Close callback failed: " .. tostring(reason) .. "\n") end
+            end)
+            assert(pre and post, "system menu close hook returned no handles")
+            self.hooks[#self.hooks+1] = {path=SYSTEM_DESTRUCT, pre=pre, post=post}
+            self.systemCloseHook = true
+        end
+        self.openSystemMenus[root:GetAddress()] = root:GetFullName()
+    end)
+    if not ok then print("[PBZSystemMenu] Cannot observe menu close: " .. tostring(failure) .. "\n") end
 end
 function Session:queueBackBinding(root, opening)
     if name(root:GetClass():GetFName()) ~= SYSTEM_SCREEN then return end
@@ -202,12 +234,15 @@ function Session:ensure(root)
     self.status = self.allowed and "native-tabs-filtered" or "native-map-tab-locked"
     return true, ready
 end
-function Session:discover(onlyTabs)
+function Session:discover(onlyTabs, initial)
     if not self:active() then return end
     for _,root in ipairs(FindAllOf("PBZSystemScreenWidget") or {}) do
         if self:rootMatches(root) and (not onlyTabs or same(root.TabList,onlyTabs)) then
             self:ensure(root)
-            if root:IsActivated() then self:queueBackBinding(root,false) end
+            if root:IsActivated() then
+                if initial then self:watchSystemMenuClose(root) end
+                self:queueBackBinding(root,false)
+            end
         end
     end
 end
@@ -217,6 +252,9 @@ function Session:callback(path,context,tabParam)
     if path == TABS .. ":RegisterTabs" then
         if clean(object) and object:IsA(self.tabClass) and uiWorld(object) == self.world then self:discover(object) end
     elseif self:rootMatches(object) then
+        if path == ROOT .. ":OpenByTabID" or path == ROOT .. ":InitWidget" then
+            self:watchSystemMenuClose(object)
+        end
         self:ensure(object)
         if path == ROOT .. ":OpenByTabID" then self:queueBackBinding(object,true)
         elseif path == ROOT .. ":InitWidget" and object:IsActivated() then self:queueBackBinding(object,false) end
@@ -225,7 +263,7 @@ function Session:callback(path,context,tabParam)
         end
     end
 end
-local function newPolicy(pawn, gate, controller, defaultTab, alternateTab)
+local function newPolicy(pawn, gate, controller, defaultTab, alternateTab, onSystemMenuClosed)
     assert(type(gate) == "function", "private map policy requires a live scope gate")
     local gameplay,rootClass,tabClass = StaticFindObject(GAMEPLAY),StaticFindObject(ROOT),StaticFindObject(TABS)
     assert(valid(gameplay) and not gameplay:HasAnyFlags(0x08023600) and clean(rootClass) and clean(tabClass), "native map-tab policy metadata is not ready")
@@ -240,6 +278,7 @@ local function newPolicy(pawn, gate, controller, defaultTab, alternateTab)
     local self = setmetatable({pawn=pawn,pawnId=valid(pawn) and pawn:GetAddress(),world=world(pawn),
         controller=controller or gameplay:GetPlayerController(pawn,0), gameplay=gameplay,rootClass=rootClass,tabClass=tabClass,
         gate=gate,allowed=allowed,defaultTab=defaultTab,possession=controller ~= nil,hidden=hidden,
+        onSystemMenuClosed=onSystemMenuClosed,openSystemMenus=onSystemMenuClosed and {},
         records={},hooks={},backBindings={},status="waiting-for-native-system-menu"},Session)
     local active, reason = self:active()
     assert(self.world and active, "map policy cannot own this private player: " .. tostring(reason))
@@ -266,7 +305,7 @@ local function newPolicy(pawn, gate, controller, defaultTab, alternateTab)
             assert(pre and post, "native map-tab hook installation returned no handles")
             self.hooks[#self.hooks+1] = {path=path,pre=pre,post=post}
         end
-        self:discover()
+        self:discover(nil,true)
     end)
     if not ok then
         self.lastError=tostring(why)
@@ -283,10 +322,10 @@ function Policy.new(pawn, gate, controller)
     return newPolicy(pawn, gate, controller)
 end
 
-function Policy.only(pawn, controller, gate, defaultTab, alternateTab)
+function Policy.only(pawn, controller, gate, defaultTab, alternateTab, onSystemMenuClosed)
     assert(defaultTab == "Character" or defaultTab == "System", "unsupported native tab")
     assert(alternateTab == nil or (defaultTab == "Character" and alternateTab == "System"), "unsupported native tab pair")
-    return newPolicy(pawn, gate, controller, defaultTab, alternateTab)
+    return newPolicy(pawn, gate, controller, defaultTab, alternateTab, onSystemMenuClosed)
 end
 
 function Session:update(pawn,now)
@@ -305,6 +344,7 @@ function Session:update(pawn,now)
 end
 function Session:close()
     self.closed=true -- late native callbacks are inert even if unregistration fails.
+    self.onSystemMenuClosed,self.openSystemMenus=nil,nil
     self.closeError=nil
     for key,record in pairs(self.backBindings) do
         local ok, failure = pcall(self.releaseBackBinding,self,record)

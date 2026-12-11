@@ -289,17 +289,20 @@ function Service:setAbility(pawn, abilities)
     self.abilities, self.dirty = copy, true
     return true
 end
--- A bell opened during restore can wait for readiness without reading live slots.
+-- Keep the saved selection intact until its restore has finished.
 function Service:remember(pawn, equipment)
     if self.state == "pending" then return nil end
     if self.state ~= "ready" or not active(self, pawn) or pawn:GetAddress() ~= self.pawnId then return false end
     local ok, reason = pcall(function()
         local choice = snapshot(equipment or assert(Native.capture(pawn)))
         local bytes = encode(choice, self.abilities)
-        if bytes ~= self.diskBytes then commit(self, bytes) end
+        if bytes ~= self.diskBytes then
+            commit(self, bytes)
+            if self.log then self.log("配装记忆：已保存当前装备栏") end
+        end
         self.selection, self.dirty = choice, false
     end)
-    if not ok then say(self, "铃铛保存失败：" .. tostring(reason)) end
+    if not ok then say(self, "保存装备栏失败：" .. tostring(reason)) end
     return ok
 end
 

@@ -1,8 +1,10 @@
--- ZM-P2 format and ruleset 1 are shared with the offline blueprint editor.
+-- ZM-P2 is shared with the offline editor. Rulesets 1/2 have uniform enemy cycles.
 -- Wire numbers are fixed in this ruleset, independent of translated labels or sort order.
-local Model = { catalog = {}, byId = {} }
+local Model = { catalog = {}, byId = {}, maxCycle = 6 }
 local byWire = {}
 local maxInteger, maxPayload = 9007199254740991, 1024 * 1024
+local DEFAULT_CYCLE = 3
+local LEGACY_PLAYER_CYCLE, LEGACY_ENEMY_CYCLE = 3, 0
 local bossWireOrder = {
     "BP_Monster_MobMan_Elite_Sword",
     "BP_Monster_PengMeng_Axe",
@@ -117,33 +119,66 @@ function Model.newSlot(id)
     assert(Model.byId[id], "未知的蓝图敌人")
     return {id=id, qty=1}
 end
-function Model.defaultFloor() return {limit=0, rest=false, waves={{Model.newSlot()}}} end
+function Model.defaultFloor() return {enemyCycle=DEFAULT_CYCLE, limit=0, rest=false, waves={{Model.newSlot()}}} end
 local function integer(n)
     return type(n) == "number" and n >= 0 and n <= maxInteger and n % 1 == 0
+end
+local function validEnemyCycle(value)
+    assert(integer(value) and value <= Model.maxCycle, "敌人轮回须为 0 至 6 的整数")
+    return value
+end
+local function enemyAt(plan, n)
+    local floor = plan.floors[n]
+    if floor and floor.enemyCycle ~= nil then return validEnemyCycle(floor.enemyCycle) end
+    if plan.cycleTotal and n > plan.cycleTotal then return DEFAULT_CYCLE end
+    local runs = plan.cycleRuns
+    if runs then
+        local first, last = 1, #runs
+        while first < last do
+            local mid = (first + last + 1) // 2
+            if runs[mid].start <= n then first = mid else last = mid - 1 end
+        end
+        return validEnemyCycle(runs[first].cycle)
+    end
+    if plan.enemyCycle ~= nil then return validEnemyCycle(plan.enemyCycle) end
+    return LEGACY_ENEMY_CYCLE
+end
+function Model.cycles(plan, n)
+    if n == nil then n = 1 end
+    assert(integer(n) and n >= 1 and n <= plan.total, "楼层编号超出蓝图范围")
+    local player = plan.playerCycle
+    if player == nil then player = LEGACY_PLAYER_CYCLE end
+    assert(integer(player) and player <= Model.maxCycle, "玩家轮回须为 0 至 6 的整数")
+    return player, enemyAt(plan,n)
 end
 function Model.newPlan(name,total)
     total = total or 1
     assert(integer(total) and total > 0, "蓝图总层数无效")
-    return {name=name or "造梦", total=total, floors={}}
+    return {name=name or "造梦", total=total, playerCycle=DEFAULT_CYCLE, enemyCycle=DEFAULT_CYCLE, floors={}}
 end
 function Model.floorAt(plan, n)
-    assert(integer(n) and n >= 1 and n <= plan.total, "楼层编号超出蓝图范围")
+    assert(n ~= nil, "楼层编号超出蓝图范围")
+    local _, cycle = Model.cycles(plan,n)
     local f = plan.floors[n]
-    return f and copy(f) or Model.defaultFloor()
+    local result = f and copy(f) or Model.defaultFloor()
+    result.enemyCycle = cycle
+    return result
 end
 function Model.demo()
     local function group(id, qty, mode, value, delay, rate)
         return {id=id, qty=qty, pressure=mode and {mode=mode, value=value} or nil,
             recovery=rate and {delay=delay, rate=rate} or nil}
     end
-    return {name="虎关三试", total=3, floors={
+    local plan = Model.newPlan("虎关三试", 3)
+    plan.floors = {
         {limit=90, rest=false, waves={
             {group("E039",1,nil,nil,1.5,12), group("M012",2)},
             {group("BP_Monster_LeiDang",1,"minimum",40,2,8), group("M001",3)}}},
         {limit=0, rest=true, waves={{group("M003",4), group("M014",2)}}},
         {limit=120, rest=false, waves={
             {group("BP_Monster_LeiDang",1)}, {group("BP_Monster_LeiDang_P2",1,"fixed",60,1,16)}}}
-    }}
+    }
+    return plan
 end
 
 local function dense(t, detail)
@@ -212,9 +247,49 @@ local function unbase64(text)
         return string.char(v >> 16)
     end))
 end
-local function payload(plan)
-    assert(type(plan) == "table" and type(plan.floors) == "table" and type(plan.name) == "string", "蓝图结构无效")
-    local name = Model.normalizeName(plan.name)
+-- Only a saved run boundary, a floor override, or its following floor can
+-- change the effective cycle. Even the largest plans stay sparse.
+local function cycleRuns(plan, keys)
+    local candidates = {[1]=true}
+    if plan.enemyCycle ~= nil then validEnemyCycle(plan.enemyCycle) end
+    if plan.cycleTotal ~= nil then
+        assert(integer(plan.cycleTotal) and plan.cycleTotal >= 1, "轮回楼层范围无效")
+        if plan.cycleTotal < plan.total then candidates[plan.cycleTotal + 1] = true end
+    end
+    if plan.cycleRuns then
+        assert(plan.cycleTotal, "轮回楼层范围无效")
+        local last = 0
+        dense(plan.cycleRuns, "轮回楼层范围无效")
+        for _,run in ipairs(plan.cycleRuns) do
+            assert(integer(run.start) and run.start > last and (last > 0 or run.start == 1)
+                and run.start <= plan.cycleTotal, "轮回楼层范围无效")
+            validEnemyCycle(run.cycle)
+            if run.start <= plan.total then candidates[run.start] = true end
+            last = run.start
+        end
+    end
+    for _,k in ipairs(keys) do
+        if plan.floors[k].enemyCycle ~= nil then
+            candidates[k] = true
+            if k < plan.total then candidates[k+1] = true end
+        end
+    end
+    local starts = {}
+    for n in pairs(candidates) do starts[#starts+1] = n end
+    table.sort(starts)
+    local runs, previous = {}, nil
+    for _,n in ipairs(starts) do
+        local cycle = enemyAt(plan,n)
+        if cycle ~= previous then
+            runs[#runs+1] = {start=n,cycle=cycle}
+            previous = cycle
+        end
+    end
+    return runs
+end
+local function payload(plan, nameOverride)
+    assert(type(plan) == "table" and type(plan.floors) == "table", "蓝图结构无效")
+    local name = Model.normalizeName(nameOverride or plan.name)
     assert(integer(plan.total) and plan.total > 0, "总层数须为正整数")
     local out, size = {}, 0
     local function append(s)
@@ -232,8 +307,6 @@ local function payload(plan)
         if integer(n) then byte(0); uint(n)
         else byte(1); append(string.pack(">d",n)) end
     end
-    byte(1); byte(1)
-    uint(#name); append(name); uint(plan.total)
     local keys = {}
     for k,f in pairs(plan.floors) do
         assert(integer(k) and k >= 1 and k <= plan.total, "楼层编号超出蓝图范围")
@@ -242,6 +315,22 @@ local function payload(plan)
         keys[#keys+1] = k
     end
     table.sort(keys)
+    local runs = cycleRuns(plan, keys)
+    local playerCycle, firstCycle = Model.cycles(plan,1)
+    -- Uniform cycles retain the original wire format and checkpoint identity.
+    byte(1)
+    if #runs > 1 then
+        byte(3); byte(playerCycle)
+    elseif playerCycle == LEGACY_PLAYER_CYCLE and firstCycle == LEGACY_ENEMY_CYCLE then
+        byte(1)
+    else
+        byte(2); byte(playerCycle); byte(firstCycle)
+    end
+    uint(#name); append(name); uint(plan.total)
+    if #runs > 1 then
+        uint(#runs)
+        for _,run in ipairs(runs) do uint(run.start); byte(run.cycle) end
+    end
     local changed = {}
     for _,k in ipairs(keys) do
         local f = plan.floors[k]
@@ -280,8 +369,8 @@ local function payload(plan)
     end
     return table.concat(out)
 end
-function Model.encode(plan)
-    local bytes = payload(plan)
+function Model.encode(plan, nameOverride)
+    local bytes = payload(plan, nameOverride)
     return "ZM-P2-"..base64(bytes).."."..crc(bytes)
 end
 function Model.decode(input)
@@ -318,14 +407,36 @@ function Model.decode(input)
         assert(Model.supportsReal(n),"蓝图数值无效")
         return n
     end
-    assert(byte()==1 and byte()==1,"需要匹配的蓝图规则和敌人目录版本")
+    assert(byte()==1,"需要匹配的蓝图规则和敌人目录版本")
+    local rulesVersion=byte()
+    assert(rulesVersion>=1 and rulesVersion<=3,"需要匹配的蓝图规则和敌人目录版本")
+    local playerCycle,enemyCycle=LEGACY_PLAYER_CYCLE,LEGACY_ENEMY_CYCLE
+    if rulesVersion>=2 then playerCycle=byte() end
+    if rulesVersion==2 then enemyCycle=byte() end
     local size=uint()
     assert(size>=1 and size<=384 and cursor+size-1<=#bytes,"蓝图名称长度无效")
     local name=bytes:sub(cursor,cursor+size-1)
     cursor=cursor+size
-    local total,count=uint(),uint()
-    assert(total>=1 and count<=total and count<=#bytes-cursor+1,"蓝图楼层索引无效")
+    local total=uint()
     local plan=Model.newPlan(name,total)
+    plan.playerCycle,plan.cycleTotal=playerCycle,total
+    if rulesVersion==3 then
+        local count=uint()
+        assert(count>=2 and count<=total and count<=(#bytes-cursor+1)//2,"轮回楼层范围无效")
+        plan.cycleRuns={}
+        local last,previous=0,nil
+        for i=1,count do
+            local start,cycle=uint(),validEnemyCycle(byte())
+            assert(start>last and start<=total and (i~=1 or start==1) and cycle~=previous,"轮回楼层范围无效")
+            plan.cycleRuns[i]={start=start,cycle=cycle}
+            last,previous=start,cycle
+        end
+    else
+        plan.enemyCycle=enemyCycle
+    end
+    Model.cycles(plan)
+    local count=uint()
+    assert(count<=total and count<=#bytes-cursor+1,"蓝图楼层索引无效")
     for _=1,count do
         local n=uint()
         local limit, rest, waves=real(),byte(),uint()
@@ -355,11 +466,10 @@ function Model.decode(input)
     return plan
 end
 function Model.rulesKey(plan)
-    local bytes=payload({name="R",total=plan.total,floors=plan.floors})
+    local bytes=payload(plan,"R")
     return "b2-"..crc(bytes)..crc(bytes:reverse())
 end
 function Model.sameRules(left,right)
-    return payload({name="R",total=left.total,floors=left.floors}) ==
-        payload({name="R",total=right.total,floors=right.floors})
+    return payload(left,"R") == payload(right,"R")
 end
 return Model

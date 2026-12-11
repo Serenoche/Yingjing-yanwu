@@ -16,10 +16,11 @@ from arena_core import core_resources
 from build import INSTALLER_PROBE_DLL, INSTALLER_PROBE_HASH, ROOT, sha256, verify_installer_probe
 from build_checkpoint_native import PROBE
 from stage_checkpoint_210 import CHECKPOINT_ARTWORK, MINGZHU_AI_INPUTS, PRESETS, RUNTIME_DIR, SCRIPTS_DIR
+from stage_checkpoint_210 import includes_dream_blueprints
 
 
 HOST = "影境演武安装器.exe"
-INSTALLER_REVISION = "P4"
+INSTALLER_REVISION = "P4-R2"
 BARRIER = "PBZSaveBarrier.dll"
 PRESSURE = "PBZDreamPressureNative.dll"
 UE4SS_400_ARCHIVE = "UE4SS_v4.0.0.zip"
@@ -183,6 +184,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
 
     profile = read_json(ROOT / "RELEASE_PROFILE.json")
     version = profile["version"]
+    with_blueprints = includes_dream_blueprints(version)
     loader_version = profile["ue4ss"]["release" if channel == "release" else "development"]
     runtime_manifest = local_file(ROOT, profile["runtimeManifest"])
     base_runtime = base / RUNTIME_DIR
@@ -217,7 +219,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
         copy_reference_checkpoint(base_runtime / "CheckpointPayload", overlay, reference["files"])
         for name, digest in staged.items():
             copy_verified(local_file(scripts, name), overlay / name, digest)
-        if version.startswith("2.2."):
+        if with_blueprints:
             for source, (name, digest) in MINGZHU_AI_INPUTS.items():
                 copy_verified(ROOT / "local-inputs/MingzhuAI" / source, overlay / name, digest)
         copy_verified(native / BARRIER, overlay / BARRIER, compiled["dllSha256"])
@@ -235,7 +237,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
 
         # These base files contain common assets and read-only diagnostics.
         for name, entry in distribution["files"].items():
-            if version.startswith("2.2.") and name.startswith(f"{RUNTIME_DIR}/LoaderBridges/PBZFrostEventR3/"):
+            if with_blueprints and name.startswith(f"{RUNTIME_DIR}/LoaderBridges/PBZFrostEventR3/"):
                 continue
             if name.startswith(f"{RUNTIME_DIR}/LoaderBridges/") or name in {
                 "Collect-PbzBetaDiagnostics.ps1", "导出问题日志.cmd", f"{RUNTIME_DIR}/ArenaMaps.json",
@@ -243,7 +245,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
                 copy_verified(local_file(base, name), package / name, entry["sha256"])
         if "MingzhuMoYuan.lua" in staged and "ArenaPakIntegrity.lua" not in staged:
             add_mingzhu_assets(ROOT / "local-inputs/MingzhuAssets", runtime)
-        if version.startswith("2.2."):
+        if with_blueprints:
             use_native_status_hud(runtime)
             if "ArenaPakIntegrity.lua" in staged:
                 add_consolidated_core(runtime)
@@ -266,7 +268,7 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
         readme += (f"\n安装包随附 UE4SS {loader_version}。"
                    "检查安装会显示现有 UE4SS 版本。可保留现有前置，或选择随包版本。"
                    "更换时会备份旧前置的被替换文件和配置，保留其他 MOD 与存档。\n")
-        if version.startswith("2.2."):
+        if with_blueprints:
             shutil.copyfile(ROOT / "tools/dream_blueprint.html", package / "造梦编辑器.html")
             shutil.copyfile(ROOT / f"docs/RELEASE_NOTES_{version}.md", package / "更新说明.md")
             readme += "\n双击「造梦编辑器.html」可离线编排挑战，再把种子带入游戏。版本改动见「更新说明.md」。\n"

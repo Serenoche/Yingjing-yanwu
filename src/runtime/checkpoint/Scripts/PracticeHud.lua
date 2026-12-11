@@ -50,6 +50,14 @@ function Hud.close()
     if current and valid(current.panel) then pcall(current.panel.RemoveFromParent,current.panel) end
     current=nil
 end
+function Hud.hide()
+    if not current or current.covered or not valid(current.panel) then return end
+    if pcall(current.panel.SetVisibility, current.panel, 1) then
+        current.covered = true
+    else
+        Hud.close()
+    end
+end
 function Hud.update(controller,state,target)
     controller=check(controller,"practice HUD controller missing")
     local world=check(controller:GetWorld(),"practice HUD world missing")
@@ -59,10 +67,7 @@ function Hud.update(controller,state,target)
     if layout:HasModal() or layout:HasWidgetAboveLayer(gameLayer,true) then
         if current and (not same(current.controller,controller) or not same(current.world,world)
             or not same(current.layout,layout)) then Hud.close() end
-        if current and not current.covered and valid(current.panel) then
-            current.panel:SetVisibility(1)
-            current.covered=true
-        end
+        Hud.hide()
         return true
     end
     local root,kind=rootOf(layout)
@@ -96,15 +101,27 @@ function Hud.update(controller,state,target)
     local protection=({off="关闭",no_damage="无伤模式",invulnerable="无敌模式"})[state.damageMode or (state.invulnerable and "invulnerable" or "off")] or "关闭"
     local lines = {
         Locale.format("练习模式　%s 隐藏", Hud.toggleKey),
-        Locale.format("F5  敌人 AI　%s", value("ai")),
+        Locale.format(state.moveName and "F5  出招　%s" or "F5  敌人 AI　%s", value("ai")),
         Locale.format("F6  回血／锁血　%s", value("enemyRegen")),
         Locale.format("F7  无伤模式　%s", Locale.text(protection)),
         Locale.format("F8  无限大招　%s", value("infiniteUltimate")),
         Locale.format("F9  无限暗源　%s", value("infiniteSpiritShadow")),
     }
     for index,text in ipairs(lines) do current.labels[index]:SetText(FText(text)) end
-    local note=state.lastError or (state.damageMode=="no_damage" and "无伤模式：开启时补满，保留普通受击／击退" or "")
-    current.labels[7]:SetText(Locale.ftext(note))
+    local linesBelow = {}
+    if state.moveControls then
+        linesBelow[#linesBelow + 1] = Locale.text("F2  招式练习")
+        if state.moveName then
+            linesBelow[#linesBelow + 1] = Locale.text(state.moveName)
+            linesBelow[#linesBelow + 1] = Locale.text(state.moveStatus or "等待首领就位")
+        end
+    end
+    if state.lastError then linesBelow[#linesBelow + 1] = Locale.text(state.lastError)
+    elseif not state.moveControls and state.damageMode == "no_damage" then
+        linesBelow[#linesBelow + 1] = Locale.text("无伤模式：开启时补满，保留普通受击／击退")
+    end
+    local note = table.concat(linesBelow, "\n")
+    current.labels[7]:SetText(FText(note))
     current.labels[7]:SetVisibility(note~="" and 3 or 1)
     current.panel:SetVisibility(3)
     current.covered=false

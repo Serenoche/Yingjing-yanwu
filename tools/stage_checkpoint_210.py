@@ -27,6 +27,7 @@ ARENA_COMPONENT_MODULES = ("ArenaComponents.lua", "ArenaLimits.lua", "ArenaLimit
                           "ArenaLimitConduct.lua", "ArenaLimitEffects.lua", "ArenaNoHit.lua",
                           "ArenaStatusSpecial.lua", "StatusBuildupHud.lua", "DreamPalaceRecovery.lua", "ArenaPakIntegrity.lua")
 LOCALE_MODULES = ("ArenaLocale.lua", "ArenaLocaleEnglish.lua")
+PRACTICE_MOVE_MODULES = ("PracticeMove.lua", "PracticeMoveData.lua", "PracticeMoveUI.lua")
 ATTACK_PERMISSION = "DreamPalaceAttackPermission.lua"
 MINGZHU_MODULES = tuple(f"Mingzhu{name}.lua" for name in (
     "AggressionParameters", "AggressionPolicy", "AggressionWave", "BattleMusic", "CombatWave",
@@ -120,11 +121,21 @@ def installer_check(*, include_ascii_junction=True, extra_modules=()):
     return template.replace(required, required[:-1] + ",\n        " + names + ")").encode("utf-8-sig")
 
 
+def includes_dream_blueprints(version):
+    series = re.fullmatch(r"2\.([123])\.[0-9]+", version)
+    if not series:
+        raise ValueError(f"Invalid checkpoint runtime source profile version: {version}")
+    return series[1] != "1"
+
+
 def checkpoint_extras(version):
-    if version.startswith("2.2."):
-        return (CURRENT_CHECKPOINT_EXTRAS + BLUEPRINT_MODULES + MINGZHU_MODULES
-                + (ATTACK_PERMISSION,) + ARENA_COMPONENT_MODULES + LOCALE_MODULES)
-    return CURRENT_CHECKPOINT_EXTRAS
+    if not includes_dream_blueprints(version):
+        return CURRENT_CHECKPOINT_EXTRAS
+    modules = (CURRENT_CHECKPOINT_EXTRAS + BLUEPRINT_MODULES + MINGZHU_MODULES
+               + (ATTACK_PERMISSION,) + ARENA_COMPONENT_MODULES + LOCALE_MODULES)
+    if version.startswith("2.3."):
+        modules += PRACTICE_MOVE_MODULES
+    return modules
 
 
 def load_runtime_sources():
@@ -136,7 +147,7 @@ def load_runtime_sources():
     native_scene_modules = (XIGU_MODULES + FOREST_MODULES + LUJIACUN_MODULES
                             + PANGZHEN_MODULES + MEIGUHU_MODULES + XIMENG_MODULES + DUANHUN_MODULES
                             + ZHENGDAODAYING_MODULES + JIALONGSHAN_MODULES)
-    if (profile["schemaVersion"] != 2 or not re.fullmatch(r"2\.[12]\.[0-9]+", profile["version"])
+    if (profile["schemaVersion"] != 2
             or manifest["schemaVersion"] != 1
             or manifest.keys() != {"schemaVersion", "flows", "menuBackgrounds"}
             or manifest["flows"].keys() != {"checkpoint"}
@@ -206,7 +217,7 @@ def stage(base_presets, output, *, base_release=None, menu_backgrounds=None):
     if playable != PLAYABLE_SLOTS:
         raise ValueError(f"Expected {PLAYABLE_SLOTS} native checkpoint presets, got {playable}")
     extras = checkpoint_extras(profile["version"])
-    if profile["version"].startswith("2.2."):
+    if includes_dream_blueprints(profile["version"]):
         extras += tuple(name for name, _ in MINGZHU_AI_INPUTS.values())
     installer = installer_check(extra_modules=extras)
     presets = (json.dumps(bundle, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")

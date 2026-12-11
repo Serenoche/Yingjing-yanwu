@@ -277,13 +277,6 @@ local function checkpointArenaServices(_,slot)
     servicesAllowed=false
     expectedServiceSlot=slot
 end
-local function rememberBellLoadout(pawn)
-    if not arenaServices or not arenaServices.initialized then return false end
-    local palace = challenge and challenge.palace
-    local memory = palace and palace.loadout or arenaServices.memory
-    return not memory or memory:remember(pawn) ~= nil
-end
-
 local function updateArenaServices(gameplay,pawn,scene,world,mapOnly)
     if not servicesHooksReady then return true end -- optional services fail closed
     if servicePendingEpoch and serviceMapEpoch<=servicePendingEpoch then return true end
@@ -297,7 +290,14 @@ local function updateArenaServices(gameplay,pawn,scene,world,mapOnly)
     if not arenaServices then arenaServices={pawn=pawn:GetAddress(),world=world} end
     if not arenaServices.mapPolicyAttempted and not (challenge and challenge.palace) then
         arenaServices.mapPolicyAttempted=true
-        local ok,mapPolicy,reason=pcall(function()return require("ArenaMapPolicy").only(pawn,nil,function()return privateServicesGate(pawn)end,"Character","System")end)
+        local services = arenaServices
+        local function rememberEquipment(player)
+            if services.memory then services.memory:remember(player) end
+        end
+        local ok,mapPolicy,reason=pcall(function()
+            return require("ArenaMapPolicy").only(pawn, nil, function() return privateServicesGate(pawn) end,
+                "Character", "System", loadoutMemoryPath and rememberEquipment)
+        end)
         if ok then arenaServices.mapPolicy=mapPolicy end
         if not ok or not mapPolicy then log("演武地图策略未启用："..tostring(ok and reason or mapPolicy))end
     end
@@ -463,11 +463,11 @@ local function prepareSession(system)
     local selectedEntry = bossId and assert(require("EncounterCatalog").resolve(bossId), "unknown challenge encounter")
     if selectedEntry and not fullMenu then
         challenge = require("Challenge").new(selectedEntry, enemyCycle, profile, playerCycle, skillLevel,
-            {loadoutMemoryPath=loadoutMemoryPath,onBeforeLoad=checkpointArenaServices,onBellSave=rememberBellLoadout})
+            {loadoutMemoryPath=loadoutMemoryPath,onBeforeLoad=checkpointArenaServices})
     end
     if installedConfig then
         local defaultTarget = fullMenu and selectedEntry and selectedEntry.id or nil
-        log("版本 2.2.2；平台=" .. (installedConfig.platform or "steam")
+        log("版本 2.3.0；平台=" .. (installedConfig.platform or "steam")
             .. "; 地图=单存点套用轮回; 测试场=" .. #require("ArenaMenuCatalog").sceneChoices("training")
             .. "图自选杂兵; 主轮询=100ms; 双钺脱战保留煞气")
         local palacePath, palaceLoadoutPath = require("BloodyPalaceProgress").paths(profile, loadoutMemoryPath)
@@ -530,7 +530,7 @@ local function prepareSession(system)
                             customProfiles = settings.customProfiles, arenaLimits = settings.arenaLimits,
                             sceneId = trainingSceneId, sceneChoice = settings.sceneChoice, musicId = settings.musicId,
                             loadoutMemoryPath=memoryPath,onBeforeLoad=beforeLoad,
-                            skillMemory = skillMemory, onBellSave = rememberBellLoadout,
+                            skillMemory = skillMemory,
                             selectCheckpoint = function(targetSlot, cycle, customPlayer, skillLevel, customProfiles)
                                 return titleSession:selectCheckpoint(targetSlot, cycle, customPlayer, skillLevel, customProfiles)
                             end,
@@ -744,12 +744,6 @@ updateTrainingBell = function(gameplay, pawn, scene)
                 trainingSkillMemory:remember(pawn, trainingBell.abilityBefore, trainingAbilitySnapshot)
             end
             trainingBell.abilityBefore, trainingBell.abilitySnapshot = nil, nil
-        end
-        if arenaServices then
-            if not handled then arenaServices.bellLoadoutHandled = nil
-            elseif not arenaServices.bellLoadoutHandled then
-                arenaServices.bellLoadoutHandled = rememberBellLoadout(pawn)
-            end
         end
         return handled
     end)
@@ -1096,6 +1090,14 @@ local function arenaKeyHandler(label, action)
         end
     end
 end
+
+RegisterKeyBind(Key.F2, function()
+    ExecuteInGameThread(function()
+        if not challenge or not require("PracticeMove").available(challenge.mode, challenge.entry) then return end
+        if challenge.practiceMenu then challenge:togglePracticeMenu(); return end
+        arenaKeyHandler("F2")()
+    end)
+end)
 
 local arenaKeys = {
     { name = "F5", action = nextTarget },

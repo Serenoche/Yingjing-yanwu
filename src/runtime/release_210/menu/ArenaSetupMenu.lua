@@ -155,7 +155,8 @@ function View:removeLayer()
 end
 
 function View:back()
-    if self.flow:back() and not self.targetOnly then self:render()
+    if self.targetOnly and self.flow.page == "target" then self.leave()
+    elseif self.flow:back() then self:render()
     else self.leave() end
 end
 
@@ -172,8 +173,16 @@ function View:apply()
         if not self.musicPanel then return end
         print("[PBZArenaSetup] 音乐选定 " .. self.flow.picker:current().id .. "\n")
     end
+    local finishTarget = self.targetOnly and self.flow.page == "target"
+    if finishTarget and not self.flow.trainingFilters then
+        local ok, reason = self.flow.draft:commit()
+        if not ok then
+            self.notice:SetText(Locale.ftext(reason or "无法保存所选阵容，请重试"))
+            return
+        end
+    end
     self.flow:choose()
-    if self.targetOnly then
+    if finishTarget then
         self.starting = true
         self.start(self.flow:settings())
         return
@@ -499,7 +508,12 @@ function View:drawTargetFields(passive)
         param(self.pressureControls.modeIndex)
     end
     if not passive then
-        self:button("apply", "确认选择", 113, top + 18, 560, 60, function() self:apply() end, { left = true })
+        self:button("apply", self.targetOnly and self.confirmLabel or "确认选择",
+            113, top + 18, 560, 60, function() self:apply() end, { left = true })
+        if self.targetOnly then
+            self.notice = self:text("", 113, top + 82, 560, 50, false, 23)
+            self.notice:SetAutoWrapText(true)
+        end
     end
 end
 

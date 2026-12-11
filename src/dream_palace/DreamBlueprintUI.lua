@@ -29,10 +29,10 @@ local function redraw(v)
     active(menu(v)).index = v.index or 1
     v:go("blueprint")
 end
-local function page(v, name)
+local function page(v, name, field)
     local m = menu(v)
     active(m).index = v.index or 1
-    m.stack[#m.stack + 1] = {id=name}
+    m.stack[#m.stack + 1] = {id=name, field=field}
     v:go("blueprint")
 end
 function Menu.back(v)
@@ -96,6 +96,10 @@ local function location(m)
 end
 local function markedLimit(f)
     return f.limit > 0 and Locale.format("本层限时 %s 秒", fmt(f.limit)) or Locale.text("本层不限时")
+end
+local function cycleSummary(plan, n)
+    local player, enemy = Model.cycles(plan, n)
+    return Locale.format("玩家轮回 %d　·　第 %d 层敌人轮回 %d", player, n, enemy)
 end
 local function row(v, text, action, detail)
     local i = #v.options + 1
@@ -271,7 +275,8 @@ end
 local screens = {}
 function screens.home(v,m)
     v:header("造梦")
-    side(v,m.plan.name,Locale.format("共 %s 层", fmt(m.plan.total)).."\n\n"..waveSummary(Model.floorAt(m.plan,1).waves[1])
+    side(v,m.plan.name,Locale.format("共 %s 层", fmt(m.plan.total)).."\n"..cycleSummary(m.plan,1)
+        .."\n\n"..waveSummary(Model.floorAt(m.plan,1).waves[1])
         .."\n\n"..Locale.text("在编辑器逐层编排同场敌人、波次、首领压力与敌方回气。"), true)
     row(v,"编排当前蓝图",function() page(v,"edit") end)
     row(v,"开始挑战",function() checkLaunch(v,m.plan,false) end)
@@ -292,14 +297,33 @@ end
 function screens.edit(v,m)
     v:header("蓝图编排")
     local f=Model.floorAt(m.plan,m.floor)
-    side(v,m.plan.name,Locale.format("共 %s 层", fmt(m.plan.total)).."\n\n"..Locale.format("第 %d 层 · %d 波",m.floor,#f.waves).."\n"
+    side(v,m.plan.name,Locale.format("共 %s 层", fmt(m.plan.total)).."\n"..cycleSummary(m.plan,m.floor).."\n\n"..Locale.format("第 %d 层 · %d 波",m.floor,#f.waves).."\n"
         ..markedLimit(f)..(f.rest and "　"..Locale.text("清层补给") or "").."\n\n"..waveSummary(f.waves[1]), true)
     row(v,Locale.text("挑战总层数").."　"..fmt(m.plan.total),function() resize(v) end)
+    row(v,Locale.text("玩家轮回").."　"..fmt(m.plan.playerCycle),function() page(v,"cycle","playerCycle") end)
     row(v,Locale.text("选择楼层").."　"..fmt(m.floor),function() chooseFloor(v,false) end)
     row(v,Locale.format("编排第 %d 层",m.floor),function() page(v,"floor") end)
     row(v,"修改蓝图名称",function() page(v,"name") end)
     row(v,"生成分享种子",function() writeSeed(v) end)
     row(v,"开始挑战",function() checkLaunch(v,m.plan,false) end)
+end
+function screens.cycle(v,m)
+    local tab=active(m)
+    local perFloor=tab.field=="enemyCycle"
+    local player,enemy=Model.cycles(m.plan,m.floor)
+    v:header(perFloor and Locale.format("第 %d 层敌人轮回",m.floor) or Locale.text("玩家轮回"))
+    tab.index=(perFloor and enemy or player)+1
+    for cycle=0,Model.maxCycle do
+        row(v,Locale.format("%d 轮回",cycle),function()
+            if perFloor then
+                mutate(v,function(f) f.enemyCycle=cycle end)
+            else
+                m.plan.playerCycle=cycle
+                store(v)
+            end
+            back(v)
+        end)
+    end
 end
 function screens.floor(v,m)
     local f=Model.floorAt(m.plan,m.floor)
@@ -307,6 +331,7 @@ function screens.floor(v,m)
     local recoveryLabel = Locale.text("清层补给").."　"..Locale.text(f.rest and "开启" or "关闭")
     side(v,"楼层配置",markedLimit(f).."\n"..recoveryLabel..
         "\n\n"..Locale.format("第 %d / %d 波，同波同时登场。",m.wave,#f.waves).."\n"..waveSummary(f.waves[m.wave]))
+    row(v,Locale.text("敌人轮回").."　"..fmt(f.enemyCycle),function() page(v,"cycle","enemyCycle") end)
     row(v,Locale.format("楼层限时　%s 秒",fmt(f.limit)),function()
         editFloorValue(v,"本层限时 · 0 为不限时",f.limit,0,nil,false,function(x,n)x.limit=n end)
     end)
@@ -328,7 +353,7 @@ function screens.floor(v,m)
         editNumber(v,"互换到第几层",m.floor,1,m.plan.total,true,function(n)
             if n~=m.floor then
                 local old=m.floor
-                m.plan.floors[old],m.plan.floors[n]=m.plan.floors[n],m.plan.floors[old]
+                m.plan.floors[old],m.plan.floors[n]=Model.floorAt(m.plan,n),Model.floorAt(m.plan,old)
                 m.floor=n
                 store(v)
             end
@@ -504,8 +529,8 @@ function screens.preview(v,m)
     local wave=f.waves[m.previewWave]
     local s=wave[m.previewUnit]
     v:header("挑战预览")
-    side(v,p.name,Locale.format("共 %s 层",fmt(p.total)).."　·　"..markedLimit(f)..(f.rest and "　"..Locale.text("清层补给") or "")..
-        "\n\n"..waveSummary(wave).."\n\n"..name(s.id).." ×"..fmt(s.qty)..combatDetails(s), true)
+    side(v,p.name,Locale.format("共 %s 层",fmt(p.total)).."　·　"..markedLimit(f)..(f.rest and "　"..Locale.text("清层补给") or "")
+        .."\n"..cycleSummary(p,m.previewFloor).."\n\n"..waveSummary(wave).."\n\n"..name(s.id).." ×"..fmt(s.qty)..combatDetails(s), true)
     row(v,Locale.text("预览楼层").."　"..m.previewFloor.." / "..fmt(p.total),function()chooseFloor(v,true)end)
     row(v,Locale.text("查看波次").."　"..m.previewWave.." / "..#f.waves,function()
         editNumber(v,"查看波次",m.previewWave,1,#f.waves,true,function(n)m.previewWave,m.previewUnit=n,1 end)

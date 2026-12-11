@@ -9,16 +9,19 @@ local base = scratch .. "/PBZDreamPalace.tsv"
 local function equal(a,b) assert(a==b,("%s ~= %s"):format(tostring(a),tostring(b))) end
 local function exists(path) local f=io.open(path,"rb");if f then f:close();return true end end
 local function slot(id,n,p,r) return {id=id,qty=n,pressure=p,recovery=r} end
-local floor={limit=20,rest=false,waves={
+local floor={limit=20,rest=false,enemyCycle=6,waves={
     {slot("BP_Monster_LeiDang",1,{mode="fixed",value=-27},{delay=1.25,rate=12.5}),
      slot("BP_Monster_LeiDang",1,{mode="minimum",value=80},{delay=2.5,rate=3.25}),
      slot("M012",6)}, {slot("M003",1)}}}
-local plan={name="T",total=1002,floors={[999]=floor}}
+local plan=Model.newPlan("T",1002)
+plan.playerCycle=0
+plan.floors[999]=floor
+plan.floors[1000]={limit=0,rest=false,enemyCycle=0,waves={{slot("M001",2)},{slot("E039",1)}}}
 local ok
 -- Imported legacy groups can carry pressure even when the unit is a mob or elite.
 local fixed={mode="fixed",value=100}
 local legacy=Model.newPlan("legacy",1)
-legacy.floors[1]={limit=0,rest=false,waves={{slot("M001",1,fixed),slot("E039",17,fixed)}}}
+legacy.floors[1]={limit=0,rest=false,enemyCycle=0,waves={{slot("M001",1,fixed),slot("E039",17,fixed)}}}
 local seed=Model.encode(legacy)
 legacy=Model.decode(seed)
 Pressure.available=function()return false end
@@ -26,6 +29,7 @@ ok=Combat.preflight(plan);equal(ok,nil)
 assert(Combat.preflight(legacy))
 local legacyStage=Combat.entry(legacy,1).stages[1]
 equal(#legacyStage.members,18)
+equal(legacyStage.enemyCycle,0)
 for _,member in ipairs(legacyStage.members) do equal(member.pressure,nil) end
 equal(Model.encode(legacy),seed)
 Pressure.available=function()return true end
@@ -36,7 +40,9 @@ mixed[3].qty=17
 local excessive,reason=Combat.preflight(legacy)
 assert(not excessive and reason:find("16",1,true))
 assert(Combat.preflight(plan))
-local entry=Combat.entry(plan,999)
+local entry,enemyCycle=Combat.entry(plan,999)
+equal(enemyCycle,6)
+equal(entry.stages[1].enemyCycle,6);equal(entry.stages[2].enemyCycle,6)
 equal(#entry.stages,2);equal(#entry.stages[1].members,8);equal(entry.stages[1].regularMobs,false)
 equal(entry.stages[1].members[3].regularMob,true);equal(entry.stages[2].regularMobs,true)
 equal(entry.stages[1].members[2].pressure.value,80)
@@ -70,7 +76,11 @@ local targets=Combat.recovery(entry.stages[1],challenge.bosses)
 equal(#targets,2);equal(targets[2].rate,.0325);equal(targets[1].delay,1.25);equal(targets[2].actor,12)
 local path=Combat.runPath(base,plan)
 local palace=Palace.new(path,function()return true end,nil,nil,nil,{base=base,blueprint=plan})
-equal(palace.playerCycle,3);equal(palace.profileBase,nil);equal(palace.tier,nil);equal(palace.total,1002)
+equal(palace.playerCycle,0);equal(palace.profileBase,nil);equal(palace.tier,nil);equal(palace.total,1002)
+local later,laterCycle=palace:floorEntry(1002)
+equal(laterCycle,3);equal(later.stages[1].enemyCycle,3)
+local nextFloor,nextCycle=palace:floorEntry(1000)
+equal(nextCycle,0);equal(nextFloor.stages[1].enemyCycle,0);equal(nextFloor.stages[2].enemyCycle,0)
 palace.floor=999;challenge.palace=palace;challenge.startedAt=0
 palace.blueprintSince=10
 equal(palace:remaining(challenge,14),16000)
@@ -85,6 +95,31 @@ Progress.save(path,999,11000,equipment,{Talent=1},true,false,nil,0,plan.total)
 equal(Combat.load(base,plan).cleared,999)
 local other=Model.decode(Model.encode(plan));other.total=1003
 equal(Combat.load(base,other),nil)
+for _,field in ipairs({"playerCycle","enemyCycle"}) do
+    local modified=Model.decode(Model.encode(plan))
+    if field=="playerCycle" then modified.playerCycle=3 else modified.floors[999].enemyCycle=3 end
+    assert(Combat.runPath(base,modified)~=path)
+    equal(Combat.load(base,modified),nil)
+    assert(not pcall(Combat.identity,path,modified,false),"the same path accepted different cycles")
+end
+-- Observe the settings passed toward the native title transaction, including a
+-- fresh launch following a resume using the same settings table.
+local scenes=require("ArenaScenes")
+local available,components=scenes.available,package.loaded.ArenaComponents
+package.loaded.ArenaComponents={requireReady=function() end}
+scenes.available=function() error("reached scene selection",0) end
+local session={phase="title",options={integrated=true,palacePath=base},log=function() end}
+local settings={mode="bloody-palace",palaceBlueprint=plan,palaceResume=true}
+local enter=require("TitleSession").enter
+for _,resume in ipairs({true,false}) do
+    settings.palaceResume=resume
+    local entered,message=pcall(enter,session,{},nil,settings)
+    assert(not entered and message=="reached scene selection",tostring(message))
+    equal(settings.enemyCycle,resume and 0 or 3)
+    equal(settings.playerCycle,0)
+    equal(settings.palaceCheckpoint and settings.palaceCheckpoint.cleared,resume and 999 or nil)
+end
+scenes.available,package.loaded.ArenaComponents=available,components
 local renamed=Model.decode(Model.encode(plan));renamed.name="new"
 equal(Combat.load(base,renamed).cleared,999)
 assert(not exists(base))
@@ -120,16 +155,17 @@ equal(victory.milliseconds,3500)
 local scene=require("ArenaScenes").get("xigu","bloody-palace")
 equal(scene.id,"xigu");assert(#Combat.positions(scene,true)>16)
 RegisterHook=function()return 1,2 end
-local challenge2=require("Challenge").new(Combat.entry(plan,1),0,".",3,15,{mode="bloody-palace",sceneId="xigu"})
+local challenge2=require("Challenge").new(Combat.entry(plan,1),6,".",0,0,{mode="bloody-palace",sceneId="xigu"})
 equal(challenge2.scene.palacePlacement,scene.palacePlacement)
 -- The encounter observer can report both first contact and defeat in one poll.
 -- Use the event timestamp and count only the visible part of each wave.
 local timed=Model.newPlan("timer",2)
 timed.floors[1]={limit=.75,rest=false,waves={{slot("M001",1)},{slot("M002",1)}}}
+equal(Combat.entry(timed,1).stages[2].enemyCycle,3)
 local clock=Palace.new(Combat.runPath(base,timed),function()return true end,nil,nil,nil,{base=base,blueprint=timed})
 clock.floor,clock.state,clock.arenaEntered,clock.clockReadyAt=1,"combat",true,10
 clock.milliseconds=2000
-local timedFight=require("Challenge").new(Combat.entry(timed,1),0,".",3,15,{mode="bloody-palace",sceneId="xigu"})
+local timedFight=require("Challenge").new(Combat.entry(timed,1),3,".",3,15,{mode="bloody-palace",sceneId="xigu"})
 timedFight.palace,timedFight.awake,timedFight.startedAt=clock,true,10
 assert(not clock:checkTime(timedFight,10.5,20))
 equal(clock:currentFloorTime(timedFight,10.5),500)

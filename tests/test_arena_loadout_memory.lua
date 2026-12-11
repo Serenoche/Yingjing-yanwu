@@ -56,40 +56,43 @@ local memory = open()
 assert(memory:remember(pawn) == nil)
 advance(memory)
 assert(captures == 0 and applies == 0 and Memory.checkpointSelection(path) == nil,
-    "the initial preset must not be sampled or saved outside the bell")
-pawn.equipment = equipment("BellChoice")
-assert(memory:remember(pawn) and captures == 1 and savedMain() == "BellChoice")
+    "idle updates must not sample or save the initial preset")
+pawn.equipment = equipment("MenuChoice")
+assert(memory:remember(pawn) and captures == 1 and savedMain() == "MenuChoice")
+assert(memory:remember(pawn) and captures == 2 and savedMain() == "MenuChoice")
+local backup = io.open(path .. ".bak", "rb")
+if backup then backup:close(); error("closing again without edits must not replace the primary file") end
 pawn.equipment = equipment("ChangedDuringCombat")
 advance(memory)
 memory:close()
-assert(captures == 1 and applies == 0 and savedMain() == "BellChoice",
-    "combat and teardown must keep the bell selection")
+assert(captures == 2 and applies == 0 and savedMain() == "MenuChoice",
+    "combat and teardown must keep the last selection saved on menu close")
 
 memory = open()
-assert(memory:update(pawn) and pawn.equipment.mainWeapons[1] == "BellChoice" and applies == 1)
+assert(memory:update(pawn) and pawn.equipment.mainWeapons[1] == "MenuChoice" and applies == 1)
 advance(memory)
-assert(captures == 1 and applies == 1, "a completed slot restore must stay idle")
+assert(captures == 2 and applies == 1, "a completed slot restore must stay idle")
 memory:close()
 
 memory = open(Restore.checkpointWire(pawn.equipment))
-assert(memory:update(pawn) and captures == 2 and applies == 1)
+assert(memory:update(pawn) and captures == 3 and applies == 1)
 advance(memory)
-assert(captures == 2 and applies == 1, "native checkpoint readback must only run on admission")
+assert(captures == 3 and applies == 1, "native checkpoint readback must only run on admission")
 memory:close()
 
 unavailable = true
 memory = open()
 assert(not memory:update(pawn))
-assert(memory:remember(pawn) == nil and captures == 2)
+assert(memory:remember(pawn) == nil and captures == 3)
 elapsed = elapsed + 12.5
 assert(memory:update(pawn))
 pawn.equipment = equipment("Replacement")
 advance(memory)
-assert(captures == 2 and savedMain() == "BellChoice", "timeout must keep the last bell file")
+assert(captures == 3 and savedMain() == "MenuChoice", "timeout must keep the last saved file")
 private = false
-assert(memory:remember(pawn) == false and captures == 2)
+assert(memory:remember(pawn) == false and captures == 3)
 private, incomplete = true, true
-assert(memory:remember(pawn) == false and savedMain() == "BellChoice")
+assert(memory:remember(pawn) == false and savedMain() == "MenuChoice")
 incomplete = false
 assert(memory:remember(pawn) and savedMain() == "Replacement")
 memory:close()
@@ -97,10 +100,10 @@ memory:close()
 unavailable = false
 assert(os.rename(path, path .. ".fixture-primary"))
 memory = open()
-assert(memory:update(pawn) and pawn.equipment.mainWeapons[1] == "BellChoice")
+assert(memory:update(pawn) and pawn.equipment.mainWeapons[1] == "MenuChoice")
 advance(memory)
 memory:close()
-assert(io.open(path, "rb") == nil, "recovering a backup can wait for the bell to rewrite the primary")
+assert(io.open(path, "rb") == nil, "backup recovery must leave the primary untouched until a menu save")
 
 os.clock = originalClock
-print("PASS only the bell saves equipment, and either restore route stays idle afterward")
+print("PASS equipment capture on request, unchanged-file deduplication and idle restore")

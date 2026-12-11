@@ -460,9 +460,13 @@ function TitleSession:enter(gameplay, menu, settings)
             assert(ready, reason)
             if settings.palaceResume then
                 settings.palaceCheckpoint = assert(combat.load(self.options.palacePath, blueprint), "没有可继续的蓝图进度")
+            else
+                settings.palaceCheckpoint = nil
             end
-            settings.playerCycle, settings.enemyCycle, settings.difficultyMode = 3, 0, 3
-            settings.skillLevel, settings.sceneId = PlayerProfile.skillCap(3), "xigu"
+            local openingFloor = settings.palaceCheckpoint and settings.palaceCheckpoint.cleared + 1 or 1
+            settings.playerCycle, settings.enemyCycle = require("DreamBlueprintModel").cycles(blueprint, openingFloor)
+            settings.difficultyMode, settings.sceneId = 3, "xigu"
+            settings.skillLevel = PlayerProfile.skillCap(settings.playerCycle)
         elseif palace then
             assert(self.options.palacePath, "血宫入口未就绪")
             local profile = require("DreamPalaceProfile")

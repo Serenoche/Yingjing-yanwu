@@ -55,30 +55,47 @@ class Checkpoint210StageTests(unittest.TestCase):
             self.assertEqual(loader["commit"], "1ceefac8")
             self.assertEqual(assembly.file_hashes(legacy), hashes)
 
-    def test_blueprint_modules_are_required_from_220(self):
+    def test_versioned_modules_are_required_by_the_matching_profile(self):
         profile = json.loads(stage_checkpoint_210.PROFILE.read_bytes())
         manifest = json.loads((ROOT / profile["runtimeManifest"]).read_bytes())
         modules = manifest["flows"]["checkpoint"]
         blueprints = stage_checkpoint_210.BLUEPRINT_MODULES
+        moves = stage_checkpoint_210.PRACTICE_MOVE_MODULES
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "profile.json"
-            profile["runtimeManifest"] = str(Path(tmp) / "manifest.json")
-            for name in blueprints:
-                del modules[name]
-            profile["runtimeModules"]["checkpoint"] = len(modules)
-            write_json(Path(profile["runtimeManifest"]), manifest)
+            local_manifest = Path(tmp) / "manifest.json"
+            profile["runtimeManifest"] = str(local_manifest)
             with patch.object(stage_checkpoint_210, "PROFILE", path):
-                profile["version"] = "2.2.0"
-                write_json(path, profile)
-                with self.assertRaisesRegex(ValueError, "Invalid checkpoint runtime source profile"):
-                    stage_checkpoint_210.load_runtime_sources()
+                for version in ("2.2.2", "2.3.0"):
+                    profile["version"] = version
+                    profile["runtimeModules"]["checkpoint"] = len(modules)
+                    write_json(path, profile)
+                    write_json(local_manifest, manifest)
+                    _, _, verified = stage_checkpoint_210.load_runtime_sources()
+                    self.assertEqual(verified.keys(), modules.keys())
+                    required = blueprints + moves if version == "2.3.0" else blueprints
+                    self.assertEqual(set(moves).intersection(stage_checkpoint_210.checkpoint_extras(version)),
+                                     set(moves) if version == "2.3.0" else set())
+                    for name in required:
+                        with self.subTest(version=version, missing=name):
+                            entry = modules.pop(name)
+                            profile["runtimeModules"]["checkpoint"] = len(modules)
+                            write_json(path, profile)
+                            write_json(local_manifest, manifest)
+                            with self.assertRaisesRegex(ValueError, "Invalid checkpoint runtime source profile"):
+                                stage_checkpoint_210.load_runtime_sources()
+                            modules[name] = entry
                 profile["version"] = "2.1.5"
+                for name in blueprints + moves:
+                    del modules[name]
+                profile["runtimeModules"]["checkpoint"] = len(modules)
+                write_json(local_manifest, manifest)
                 write_json(path, profile)
                 _, _, previous = stage_checkpoint_210.load_runtime_sources()
             self.assertEqual(previous.keys(), modules.keys())
             installer = stage_checkpoint_210.installer_check(
                 extra_modules=stage_checkpoint_210.checkpoint_extras("2.1.5")).decode("utf-8-sig")
-            self.assertTrue(all(f"'{name}'" not in installer for name in blueprints))
+            self.assertTrue(all(f"'{name}'" not in installer for name in blueprints + moves))
 
     def test_reference_checkpoint_inherits_and_validates_artwork(self):
         with TemporaryDirectory() as tmp:
@@ -170,14 +187,15 @@ class Checkpoint210StageTests(unittest.TestCase):
             self.assertIn("$data.playableSlotCount -ne 52 -or $data.reservedSlotCount -ne 8", script)
             self.assertIn("'PBZRuntimePath.lua'", script)
             for name in (stage_checkpoint_210.ATTACK_PERMISSION, "ArenaLocale.lua", "ArenaLocaleEnglish.lua",
-                         *stage_checkpoint_210.MINGZHU_MODULES,
+                         *stage_checkpoint_210.MINGZHU_MODULES, *stage_checkpoint_210.PRACTICE_MOVE_MODULES,
                          *(asset for asset, _ in stage_checkpoint_210.MINGZHU_AI_INPUTS.values())):
                 self.assertIn(f"'{name}'", script)
             legacy_installer = stage_checkpoint_210.installer_check(include_ascii_junction=False).decode("utf-8-sig")
             self.assertNotIn("'PBZRuntimePath.lua'", legacy_installer)
             for name in ("HeiMoShangAwakening.lua", "LeiDangPhaseCannon.lua",
                          "DreamBlueprintModel.lua", "DreamBlueprintStore.lua",
-                         "DreamBlueprintCombat.lua", "DreamBlueprintUI.lua"):
+                         "DreamBlueprintCombat.lua", "DreamBlueprintUI.lua",
+                         *(name for name, _ in stage_checkpoint_210.MINGZHU_AI_INPUTS.values())):
                 self.assertIn(f"'{name}'", script)
                 self.assertNotIn(f"'{name}'", legacy_installer)
             for name in (FOREST_MODULES + ("LuJiaCunScenes.lua",) + stage_checkpoint_210.PANGZHEN_MODULES

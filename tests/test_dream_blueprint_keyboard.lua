@@ -160,6 +160,21 @@ clickOnNextFrame("与指定楼层互换")
 assert(v.session.blueprintEditor.floor==2 and editor().title=="互换到第几层",
     "jumping from a two-wave floor to a one-wave floor swallowed the click on the relocated swap row")
 blueprint.finishNumber(v,false)
+local _,cycleIndex=find("敌人轮回")
+v:select(cycleIndex,false)
+local function tap(key)
+    frame()
+    keys[key]=true;frame()
+    keys[key]=false;frame()
+end
+tap("Gamepad_FaceButton_Bottom")
+assert(tab()=="cycle" and v.index==4)
+tap("Gamepad_DPad_Down")
+tap("Gamepad_FaceButton_Bottom")
+local plan=v.session.blueprintEditor.plan
+local model=require("DreamBlueprintModel")
+assert(tab()=="floor" and model.floorAt(plan,2).enemyCycle==4 and model.floorAt(plan,1).enemyCycle==3,
+    "the controller did not change only the selected floor's enemy cycle")
 v:back()
 v:choose(find("修改蓝图名称"))
 v:choose(find("输入名称"))

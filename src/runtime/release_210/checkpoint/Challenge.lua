@@ -1,4 +1,5 @@
 local CombatSpawn = require("CombatSpawn")
+local PracticeMove = require("PracticeMove")
 local Signals = require("ChallengeSignals")
 local Menu = require("ChallengeMenu")
 local Victory = require("ChallengeVictory")
@@ -445,7 +446,7 @@ function Challenge.new(entry, enemyCycle, profilePath, playerCycle, skillLevel, 
         sceneChoice = slots.sceneChoice == "default" and "default" or scene.id,
         onSceneChange = slots.onSceneChange,
         onBeforeLoad=slots.onBeforeLoad,loadoutMemoryPath=slots.loadoutMemoryPath,
-        skillMemory = slots.skillMemory, selectCheckpoint = slots.selectCheckpoint, onBellSave = slots.onBellSave,
+        skillMemory = slots.skillMemory, selectCheckpoint = slots.selectCheckpoint,
     }, Challenge)
     self.onMenuAction = function(action, settings) self:queueAction(action, settings) end
     if slots.resetSlot and skillLevel ~= nil then
@@ -647,6 +648,7 @@ function Challenge:command(gameplay, system, pawn, realNow, command)
         self.arenaLimits = Limits.copy(settings.arenaLimits or self.arenaLimits, self.mode)
         self.customPlayer, self.customProfiles = customPlayer, customProfiles
         self.musicId = Music.normalize(settings.musicId or self.musicId)
+        if self.entry.id ~= entry.id then self.practiceMove = nil end
         self.entry, self.playerCycle, self.enemyCycle = entry, playerCycle, enemyCycle
         local ok, saved, reason = pcall(PlayerCustom.remember, self)
         if not ok or not saved then print("[PBZPlayerCustom] 设置保存失败 " .. tostring(reason or saved) .. "\n") end
@@ -877,6 +879,7 @@ function Challenge:closeMobPressure()
 end
 
 function Challenge:clearStage(retirePracticeBossBars, keepGauntletPreload)
+    self:closePracticeMenu()
     self.noHitBossDeathAt = nil
     if keepGauntletPreload then
         if self.arenaEffects then self.arenaEffects:setEnemies({}) end
@@ -1785,6 +1788,13 @@ end
 -- waiting. The native CommonUI bell remains input owner throughout.
 function Challenge:updateMenuOnly(gameplay, system, pawn, now)
     if self.reloadRequested then return false end
+    if self.practiceMenu then
+        local menu = self.practiceMenu
+        local ok, failure = pcall(menu.home.update, gameplay)
+        if not ok or not menu.home.isPracticeMoveOpen(self) then self:closePracticeMenu() end
+        if not ok then print("[PBZPracticeMove] 菜单更新失败 " .. tostring(failure) .. "\n") end
+        return true
+    end
     local realNow = gameplay:GetRealTimeSeconds(pawn)
     if self.action then
         local command = self.action
@@ -1868,12 +1878,7 @@ function Challenge:updateMenuOnly(gameplay, system, pawn, now)
             if self.bellError ~= active then print("[PBZTestArenaNative] Native bell menu: " .. tostring(active) .. "\n") end
         end
         self.bellError = not ok and active or nil
-        local opened = ok and active == true
-        if not opened or not self.bellOpen then self.bellLoadoutHandled = nil end
-        if opened and self.onBellSave and not self.bellLoadoutHandled then
-            self.bellLoadoutHandled = self.onBellSave(pawn)
-        end
-        self.bellOpen = opened
+        self.bellOpen = ok and active == true
         if self.bellOpen or self.palace then return self.bellOpen end
     end
     if self.status == "error" then return false end
@@ -1927,6 +1932,7 @@ end
 
 function Challenge:tick(gameplay, system, pawn, now)
     if self.reloadRequested then return end
+    if self.practiceMenu then self:updateMenuOnly(gameplay, system, pawn, now); return end
     if self.status == "error" then
         if not self.palace then self:updateMenuOnly(gameplay, system, pawn, now) end
         return
@@ -1965,15 +1971,14 @@ function Challenge:tick(gameplay, system, pawn, now)
         if now >= (self.practiceRetryAt or 0) then
             local updated, stateOrFailure = pcall(function()
                 if not self.practice then
-                    self.practice = require("PracticeMode").new(pawn, gameplay:GetPlayerController(pawn, 0))
-                    for key, value in pairs(self.phaseTravel and self.phaseTravel.controls or {}) do
-                        self.practice.state[key] = value
-                    end
+                    self:openPracticeControls(gameplay, pawn)
                 end
                 -- Phase acquisition owns AI until it has confirmed engagement.
                 local phaseOwnsAI = self.transitionStep == "engage"
+                self.practice.selectedMove = self.practiceMove
                 assert(self.practice:update(pawn, self.bosses, self.awake, now, phaseOwnsAI) ~= false, "练习控制的角色或场景已改变")
                 local state = self.practice:getState()
+                state.moveControls = PracticeMove.available(self.mode, self.entry)
                 if self.practiceFault and not state.lastError then state.lastError = "练习控制已复位，详见日志" end
                 return state
             end)
@@ -2182,8 +2187,10 @@ function Challenge:tick(gameplay, system, pawn, now)
             end
         end
         if near and aiEnabled then
-            for _, member in ipairs(self.bosses) do
-                if valid(member) then CombatSpawn.challengeAI(member, true) end
+            if not self.practiceMove then
+                for _, member in ipairs(self.bosses) do
+                    if valid(member) then CombatSpawn.challengeAI(member, true) end
+                end
             end
             self.awake = true
             if self.nativeSquad then self.nativeSquad:update(true) end
@@ -2320,9 +2327,78 @@ function Challenge:tick(gameplay, system, pawn, now)
     end
 end
 
+function Challenge:openPracticeControls(gameplay, pawn)
+    self.practice = require("PracticeMode").new(pawn, gameplay:GetPlayerController(pawn, 0),
+        self.phaseTravel and self.phaseTravel.controls, self.arenaLimits and self.arenaLimits.noHit)
+end
+
+function Challenge:closePracticeMenu()
+    local menu = self.practiceMenu
+    if not menu then return end
+    self.practiceMenu = nil
+    if self.view == "practiceMoves" then self.view = nil end
+    pcall(menu.home.closePracticeMoves, self)
+    if valid(menu.controller) and valid(menu.gameplay) then
+        local world = menu.controller:GetWorld()
+        if valid(world) and world:GetAddress() == menu.world then
+            pcall(menu.gameplay.SetGamePaused, menu.gameplay, menu.controller, false)
+        end
+    end
+end
+
+function Challenge:togglePracticeMenu(gameplay, pawn)
+    if self.practiceMenu then
+        if self.practiceMenu.home.requestPracticeMoveClose(self) then self:closePracticeMenu() end
+        return true
+    end
+    if not PracticeMove.available(self.mode, self.entry) or self.bellOpen or self.view
+        or (self.status ~= "ready" and self.status ~= "combat") or gameplay:IsGamePaused(pawn)
+        or #self.bosses ~= 1 or not valid(self.bosses[1]) then return false end
+    local boss = self.bosses[1]
+    if boss:IsActorBeingDestroyed() or not boss:IsAlive() then return false end
+    local home = require("TitleHome")
+    if home.isOpen() then return false end
+    local controller = gameplay:GetPlayerController(pawn, 0)
+    local world = valid(controller) and controller:GetWorld()
+    if not valid(world) then return false end
+    local library = StaticFindObject("/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary")
+    local layout = valid(library) and library:GetUILayOut(controller)
+    if not valid(layout) or layout:HasModal() or layout:HasWidgetAboveLayer({ TagName = FName("UI.Layer.Game") }, true) then
+        return false
+    end
+    local moves = PracticeMove.choices(boss)
+    local worldAddress, bossAddress = world:GetAddress(), boss:GetAddress()
+    if gameplay:SetGamePaused(controller, true) ~= true then return false, "无法暂停练习场" end
+    self.practiceMenu = { home = home, gameplay = gameplay, controller = controller, world = worldAddress }
+    self.view = "practiceMoves"
+    local ok, opened = pcall(home.openPracticeMoves, pawn, controller, self, {
+        entry = self.entry, moves = moves, selected = self.practiceMove,
+    }, function(move)
+        if #self.bosses == 1 and valid(self.bosses[1]) and self.bosses[1]:GetAddress() == bossAddress
+            and not boss:IsActorBeingDestroyed() and boss:IsAlive() then
+            if move and self.practiceMove and move.id == self.practiceMove.id then return end
+            if move then
+                local ai = CombatSpawn.ai(boss)
+                if ai.bAIStarted then CombatSpawn.challengeAI(boss, false) end
+            end
+            self.practiceMove = move
+            print("[PBZPracticeMove] 所选招式 " .. (move and move.id or "自由对战") .. "\n")
+        end
+    end)
+    if not ok or not opened then
+        self:closePracticeMenu()
+        return false, tostring(opened)
+    end
+    -- The move selector pauses normal HUD updates until its modal closes.
+    require("PracticeHud").hide()
+    return true
+end
+
 function Challenge:practiceKey(key, gameplay, pawn)
     if self.mode ~= "practice" or self.reloadAt or self.reloadRequested or self.status == "error"
-        or self.status == "won" or self.view then return false end
+        or self.status == "won" then return false end
+    if key == PracticeMove.key then return self:togglePracticeMenu(gameplay, pawn) end
+    if self.view then return false end
     local hud = require("PracticeHud")
     if key == hud.toggleKey then
         self.practiceHudHidden = not self.practiceHudHidden
@@ -2337,7 +2413,7 @@ function Challenge:practiceKey(key, gameplay, pawn)
         print("[PBZArenaLimitsR3] " .. self.message .. "\n")
         return true
     end
-    if not self.practice then self.practice = require("PracticeMode").new(pawn, gameplay:GetPlayerController(pawn, 0)) end
+    if not self.practice then self:openPracticeControls(gameplay, pawn) end
     local applied, reason
     if name == "invulnerable" then applied, reason = self.practice:cycleDamageMode()
     else applied, reason = self.practice:set(name, not self.practice.state[name]) end

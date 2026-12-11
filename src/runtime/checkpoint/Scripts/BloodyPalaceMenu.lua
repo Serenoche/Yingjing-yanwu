@@ -53,8 +53,9 @@ function Menu:newExitMessage(context, body)
     end
 end
 
-function Menu.new(pawn, controller, gate, exitProgress)
-    local self = setmetatable({ pawn = pawn, controller = controller, gate = gate, exitProgress = exitProgress }, Menu)
+function Menu.new(pawn, controller, gate, exitProgress, onSystemMenuClosed)
+    local self = setmetatable({ pawn = pawn, controller = controller, gate = gate,
+        exitProgress = exitProgress, onSystemMenuClosed = onSystemMenuClosed }, Menu)
     if exitProgress then
         -- Keep the original two buttons and their native result callbacks.
         local ok, pre, post = pcall(RegisterHook, CONFIRMATION, function(_, context, _, body)
@@ -89,8 +90,11 @@ function Menu:restrict(systemOnly)
         self.policy = nil
     end
     if not self.policy then
-        self.policy = systemOnly and Tabs.only(self.pawn, self.controller, self.gate, "System")
-            or Tabs.only(self.pawn, self.controller, self.gate, "Character", "System")
+        if systemOnly then
+            self.policy = Tabs.only(self.pawn, self.controller, self.gate, "System", nil, self.onSystemMenuClosed)
+        else
+            self.policy = Tabs.only(self.pawn, self.controller, self.gate, "Character", "System", self.onSystemMenuClosed)
+        end
         self.systemOnly = systemOnly
     end
     assert(not self.policy.closed, self.policy.lastError or "血宫原版菜单初始化失败")

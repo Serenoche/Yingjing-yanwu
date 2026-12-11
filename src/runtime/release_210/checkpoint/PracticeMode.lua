@@ -1,5 +1,6 @@
 -- Runtime-only practice controls for the supplied pawn and owned enemy list.
 local CombatSpawn = require("CombatSpawn")
+local PracticeMove = require("PracticeMove")
 local EncounterEngage = require("EncounterEngage")
 local Health = require("Health")
 local HealthGuard = require("EnemyHealthGuard")
@@ -123,7 +124,7 @@ local function aiState(actor)
     return ai.bAIStarted
 end
 
-function Practice.new(pawn, controller)
+function Practice.new(pawn, controller, controls, noHit)
     assert(valid(pawn) and worldOf(pawn), "practice player is unavailable")
     local asc = pawn.AbilitySystemComponent
     assert(valid(asc), "practice ability system is unavailable")
@@ -131,14 +132,20 @@ function Practice.new(pawn, controller)
         assert(valid(controller) and worldOf(controller) == worldOf(pawn)
             and controller:K2_GetPawn():GetAddress() == pawn:GetAddress(), "practice controller owns another player")
     end
+    controls = controls or {}
+    local damage = noHit and "off" or controls.damageMode or "no_damage"
     return setmetatable({ pawn = pawn, controller = controller, world = worldOf(pawn),
         pawnAddress = pawn:GetAddress(), asc = asc, ascAddress = asc:GetAddress(), enemies = {},
-        state = { ai = true, enemyRegen = false, damageMode = "off", invulnerable = false, infiniteUltimate = false, infiniteSpiritShadow = false },
+        pendingDamage = damage ~= "off" and damage or nil,
+        state = { ai = controls.ai ~= false, enemyRegen = controls.enemyRegen ~= false,
+            damageMode = "off", invulnerable = false, infiniteUltimate = controls.infiniteUltimate == true,
+            infiniteSpiritShadow = controls.infiniteSpiritShadow == true },
         startedCombat = false }, Mode)
 end
 
 function Mode:getState()
     return { ai = self.state.ai, enemyRegen = self.state.enemyRegen,
+        moveName = self.selectedMove and self.selectedMove.name, moveStatus = self.moveStatus,
         damageMode = self.state.damageMode or "off", invulnerable = self.state.invulnerable, infiniteUltimate = self.state.infiniteUltimate,
         infiniteSpiritShadow = self.state.infiniteSpiritShadow, lastError = self.lastError }
 end
@@ -186,6 +193,7 @@ end
 function Mode:setDamageMode(name)
     assert(not self.closed and (name == "off" or name == "no_damage" or name == "invulnerable"), "invalid damage mode")
     assert(self:ownsPlayer(self.pawn), "practice player changed")
+    self.pendingDamage = nil
     -- Selection advances even if an optional native effect fails. Keep this
     -- cursor separate from the actually active state shown by the HUD, so a
     -- broken no-damage asset cannot trap F7 before the old invincible mode.
@@ -222,7 +230,9 @@ end
 
 function Mode:cycleDamageMode()
     local following = { off = "no_damage", no_damage = "invulnerable", invulnerable = "off" }
-    return self:setDamageMode(following[self.damageCycleCursor or self.state.damageMode or "off"])
+    local current = self.pendingDamage or self.damageCycleCursor or self.state.damageMode or "off"
+    self.pendingDamage = nil
+    return self:setDamageMode(following[current])
 end
 
 function Mode:set(name, enabled)
@@ -374,6 +384,7 @@ function Mode:restoreResources(now)
 end
 
 function Mode:restoreEnemy(entry)
+    if entry.move then entry.move:close(); entry.move = nil end
     if entry.healthGuard then entry.healthGuard:close(); entry.healthGuard = nil end
     if valid(entry.actor) and worldOf(entry.actor) == self.world then
         local _, _, dead = Health.read(entry.actor)
@@ -383,9 +394,43 @@ function Mode:restoreEnemy(entry)
     end
 end
 
+function Mode:updateMove(entry, pawn, now, running, enemyCount)
+    if not self.selectedMove and not entry.move then return false end
+    if aiState(entry.actor) then CombatSpawn.challengeAI(entry.actor, false) end
+    entry.resumeCombat, entry.engageRequest = true, nil
+    local ok, owns = pcall(function()
+        if entry.move and entry.move.row ~= self.selectedMove then
+            local _, casting = entry.move:update(now, false)
+            if casting then self.moveStatus = "等待收招"; return true end
+            entry.move:close()
+            entry.move, entry.moveRetryAt, entry.moveError = nil, nil, nil
+        end
+        if not self.selectedMove then self.moveStatus = nil; return false end
+        if enemyCount ~= 1 then self.moveStatus = "等待首领就位"; return true end
+        if now < (entry.moveRetryAt or 0) then return true end
+        if not entry.move and not running then
+            self.moveStatus = self.state.ai and "靠近首领后出招" or "已暂停"
+            return true
+        end
+        if not entry.move then entry.move = PracticeMove.open(self.selectedMove, entry.actor, pawn) end
+        self.moveStatus = entry.move:update(now, running)
+        entry.moveError, entry.moveRetryAt = nil, nil
+        return true
+    end)
+    if ok then return owns end
+    if entry.moveError ~= tostring(owns) then print("[PBZPracticeMove] " .. tostring(owns) .. "\n") end
+    self.moveStatus, entry.moveError, entry.moveRetryAt = "招式暂不可用，详见日志", tostring(owns), now + 1
+    return true
+end
+
 function Mode:update(pawn, bosses, awake, now, externalAI)
     assert(not self.closed and type(bosses) == "table" and finite(now), "invalid practice update")
     if not self:ownsPlayer(pawn) then self:close(); return false, "practice player or world changed" end
+    if self.pendingDamage and alive(pawn) then
+        local selected = self.pendingDamage
+        self.pendingDamage = nil
+        if not self:setDamageMode(selected) and selected == "no_damage" then self:setDamageMode("invulnerable") end
+    end
     local seen = {}
     -- Retired group members remain in the complete challenge roster.
     -- Only this controller filters them; victory and phase accounting retain
@@ -415,7 +460,9 @@ function Mode:update(pawn, bosses, awake, now, externalAI)
                     entry.healthGuard:close(); entry.healthGuard = nil
                 end
                 local running = self.state.ai and awake == true
-                if externalAI == true and self.state.ai == true then
+                if self:updateMove(entry, pawn, now, running and alive(pawn), #bosses) then
+                    -- The selected move owns this enemy until recovery or explicit stop.
+                elseif externalAI == true and self.state.ai == true then
                     -- Continue resource/health observation, while the stage
                     -- coordinator alone starts and confirms the new phase's AI.
                     -- An explicit user AI-off remains authoritative below.
