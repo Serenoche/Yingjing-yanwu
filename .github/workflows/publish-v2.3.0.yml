@@ -1,0 +1,37 @@
+name: Publish reviewed v2.3.0 assets once
+
+on:
+  push:
+    branches:
+      - release/publish-v2.3.0
+    paths:
+      - .github/workflows/publish-v2.3.0.yml
+      - tools/publish_release_v2_3_0.py
+      - docs/releases/v2.3.0.md
+      - docs/releases/v2.3.0-SHA256SUMS.txt
+      - docs/releases/v2.3.0-assets.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yingjing-yanwu-publish-v2.3.0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Serenoche/Yingjing-yanwu' && github.event_name == 'push' && github.ref == 'refs/heads/release/publish-v2.3.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify fixed blobs and publish verified release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONUTF8: '1'
+        run: python3 tools/publish_release_v2_3_0.py
