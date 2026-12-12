@@ -476,6 +476,13 @@ do
     pawn.location.Z = pawnHeight
     assert(not pending and not reason and engagementCalls == priorEngagements + 1,
         "a boss returned from a sustained exit should reengage")
+    combat.theater, combat.practice = "boss", nil
+    wanderer.location.Z = -300
+    assert(Recovery.update(combat, gameplay, system, pawn, 18) and wanderer.returns == 2)
+    pawn.location.Z = 145
+    Recovery.update(combat, gameplay, system, pawn, 18.2)
+    pawn.location.Z = pawnHeight
+    assert(engagementCalls == priorEngagements + 1, "a theater controller reset cannot re-enable the boss AI")
 end
 
 do

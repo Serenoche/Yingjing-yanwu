@@ -42,7 +42,7 @@ end
 function View:revealFocus()
     local row = self.options[self.focus]
     local offset = self.scroll:GetScrollOffset()
-    if row and row.move then
+    if row and row.top then
         local height = self.listHeight
         local desired = math.min(row.top, math.max(offset, row.bottom - height))
         if desired ~= offset then self.scroll:SetScrollOffset(desired) end
@@ -65,7 +65,7 @@ function View:renderRows()
     frame:SetContent(layer)
     scroll:AddChild(frame)
     if #list == 0 then
-        screen:text("暂无可练招式", 14, 49, 930, 70, false, layer, 32)
+        screen:text(self.data.theater and "暂无可演出招式" or "暂无可练招式", 14, 49, 930, 70, false, layer, 32)
     end
     local y = 0
     for index, move in ipairs(list) do
@@ -99,6 +99,7 @@ function View:renderRows()
         y = row.bottom
     end
     frame:SetHeightOverride(math.max(y, 130))
+    if self.fight then self.options[#self.options + 1] = { button = self.fight, move = self.data.freeFight } end
     if self.stop then self.options[#self.options + 1] = { button = self.stop } end
     self.focus = math.min(self.focus or 1, math.max(1, #self.options))
     if self.options[self.focus] then
@@ -110,6 +111,7 @@ end
 function View:selectTab(tab)
     if self.tab == tab then return end
     self.tab, self.focus, self.hovered = tab, 1, nil
+    repaint(self.fight, false)
     repaint(self.stop, false)
     repaint(self.tabs.single, tab == "single")
     repaint(self.tabs.combo, tab == "combo")
@@ -187,14 +189,14 @@ function Page.open(session, screen, data, choose, leave)
     local self = setmetatable({
         session = session, screen = screen, data = data, choose = choose, leave = leave,
         gameplay = StaticFindObject("/Script/Engine.Default__GameplayStatics"),
-        listHeight = (data.selected and ROW_BOTTOM or 874) - ROW_TOP,
+        listHeight = ((data.selected or data.freeFight) and ROW_BOTTOM or 874) - ROW_TOP,
         input = subsystems:GetLocalPlayerSubsystem(session.modal, input),
         tab = data.selected and data.selected.kind or (#data.moves.single == 0 and #data.moves.combo > 0 and "combo" or "single"),
         focus = 1, confirm = true, direction = UI.direction(session.router),
     }, View)
     local layer = screen:panel(0, 0, 1920, 1080)
     self.layer = layer
-    UI.heading(screen, "招式练习", layer)
+    UI.heading(screen, data.theater and "选择演出招式" or "招式练习", layer)
     UI.inkPanel(screen, layer, 116, 174, 567, 719, .82)
     UI.inkPanel(screen, layer, RIGHT, 174, 1020, 719, .9)
     local portraitLayer = screen:place(screen:make("CanvasPanel"), 131, 195, 535, 563, layer)
@@ -204,16 +206,22 @@ function Page.open(session, screen, data, choose, leave)
     self.portrait = Portrait.open(portraitScreen, session.modal, data.entry.id, "full",
         { x = 0, y = 0, w = 535, h = 563 })
     screen:fitText(data.entry.name, 145, 767, 510, 57, true, layer, 35, true)
-    local active = data.selected and Locale.text(data.selected.name) or Locale.text("自由对战")
-    screen:fitText(Locale.format("当前练习　%s", active), 140, 832, 520, 43, false, layer, 23, true)
+    local active = data.selected and Locale.text(data.selected.name) or Locale.text(data.theater and "未选招式" or "自由对战")
+    screen:fitText(Locale.format(data.theater and "已选招式　%s" or "当前练习　%s", active), 140, 832, 520, 43, false, layer, 23, true)
     self.tabs = {
         single = UI.button(screen, "单招", RIGHT + 20, 182, 474, 66, function() self:selectTab("single") end, layer, false),
         combo = UI.button(screen, "连招", RIGHT + 507, 182, 474, 66, function() self:selectTab("combo") end, layer, false),
     }
     repaint(self.tabs.single, self.tab == "single")
     repaint(self.tabs.combo, self.tab == "combo")
+    if data.freeFight then
+        self.fight = UI.button(screen, data.freeFight.name, RIGHT + 18, 824, 370, 60,
+            function() self.choose(data.freeFight) end, layer, true, true)
+        if data.selected == data.freeFight then self.focus = #data.moves[self.tab] + 1 end
+    end
     if data.selected then
-        self.stop = UI.button(screen, "停止招式练习", RIGHT + 18, 824, 370, 60,
+        local stopX = RIGHT + (data.freeFight and 507 or 18)
+        self.stop = UI.button(screen, data.theater and "清除选择" or "停止招式练习", stopX, 824, 370, 60,
             function() self.choose(nil) end, layer, true, true)
         for index, row in ipairs(data.moves[self.tab]) do
             if row.id == data.selected.id then

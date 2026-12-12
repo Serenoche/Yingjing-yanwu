@@ -61,6 +61,7 @@ class Checkpoint210StageTests(unittest.TestCase):
         modules = manifest["flows"]["checkpoint"]
         blueprints = stage_checkpoint_210.BLUEPRINT_MODULES
         moves = stage_checkpoint_210.PRACTICE_MOVE_MODULES
+        theater = stage_checkpoint_210.THEATER_MODULES
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "profile.json"
             local_manifest = Path(tmp) / "manifest.json"
@@ -73,7 +74,7 @@ class Checkpoint210StageTests(unittest.TestCase):
                     write_json(local_manifest, manifest)
                     _, _, verified = stage_checkpoint_210.load_runtime_sources()
                     self.assertEqual(verified.keys(), modules.keys())
-                    required = blueprints + moves if version == "2.3.0" else blueprints
+                    required = blueprints + moves + theater if version == "2.3.0" else blueprints
                     self.assertEqual(set(moves).intersection(stage_checkpoint_210.checkpoint_extras(version)),
                                      set(moves) if version == "2.3.0" else set())
                     for name in required:
@@ -86,7 +87,7 @@ class Checkpoint210StageTests(unittest.TestCase):
                                 stage_checkpoint_210.load_runtime_sources()
                             modules[name] = entry
                 profile["version"] = "2.1.5"
-                for name in blueprints + moves:
+                for name in blueprints + moves + theater:
                     del modules[name]
                 profile["runtimeModules"]["checkpoint"] = len(modules)
                 write_json(local_manifest, manifest)
@@ -95,7 +96,7 @@ class Checkpoint210StageTests(unittest.TestCase):
             self.assertEqual(previous.keys(), modules.keys())
             installer = stage_checkpoint_210.installer_check(
                 extra_modules=stage_checkpoint_210.checkpoint_extras("2.1.5")).decode("utf-8-sig")
-            self.assertTrue(all(f"'{name}'" not in installer for name in blueprints + moves))
+            self.assertTrue(all(f"'{name}'" not in installer for name in blueprints + moves + theater))
 
     def test_reference_checkpoint_inherits_and_validates_artwork(self):
         with TemporaryDirectory() as tmp:
@@ -158,6 +159,11 @@ class Checkpoint210StageTests(unittest.TestCase):
                 content = f"local menu background fixture for {name}".encode("ascii")
                 (backgrounds / name).write_bytes(content)
                 runtime["menuBackgrounds"][name] = sha256(content).hexdigest()
+            titles = Path(tmp) / "CheckpointMenuTitles"
+            titles.mkdir()
+            title = titles / "MenuTitleTheater.png"
+            title.write_bytes(b"local theater title fixture")
+            runtime["menuTitles"][title.name] = sha256(title.read_bytes()).hexdigest()
             profile["runtimeManifest"] = str(Path(tmp) / "RuntimeManifest.json")
             write_json(Path(profile["runtimeManifest"]), runtime)
             profile_path = Path(tmp) / "ReleaseProfile.json"
@@ -170,10 +176,22 @@ class Checkpoint210StageTests(unittest.TestCase):
                     stage_checkpoint_210.stage(None, output, base_release=base, menu_backgrounds=backgrounds)
                 self.assertFalse(output.exists())
                 first_background.write_bytes(original)
+                original_title = title.read_bytes()
+                title.write_bytes(b"wrong title")
+                with self.assertRaisesRegex(ValueError, "Menu title checksum mismatch"):
+                    stage_checkpoint_210.stage(None, output, base_release=base, menu_backgrounds=backgrounds)
+                self.assertFalse(output.exists())
+                title.write_bytes(original_title)
                 report = stage_checkpoint_210.stage(None, output, base_release=base, menu_backgrounds=backgrounds)
             self.assertEqual({path.name for path in output.iterdir()}, {"Scripts", "CheckpointPayload.ps1"})
             self.assertEqual(report["luaModules"], len(checkpoint))
-            self.assertEqual(report["menuBackgrounds"], 4)
+            self.assertIn("arena-background-theater.png", stage_checkpoint_210.MENU_BACKGROUNDS)
+            self.assertEqual(report["menuBackgrounds"], len(stage_checkpoint_210.MENU_BACKGROUNDS))
+            self.assertEqual(report["menuTitles"], 1)
+            self.assertNotIn(title.name, stage_checkpoint_210.CHECKPOINT_ARTWORK)
+            self.assertEqual((output / "Scripts" / title.name).read_bytes(), title.read_bytes())
+            staged = assemble_checkpoint_210.stage_hashes(output / "Scripts", runtime)
+            self.assertEqual(staged[title.name], runtime["menuTitles"][title.name])
             self.assertEqual(report["playable"], 52)
             self.assertEqual(report["reserved"], 8)
             scripts = output / "Scripts"
@@ -184,6 +202,7 @@ class Checkpoint210StageTests(unittest.TestCase):
                     self.assertEqual(sha256((scripts / name).read_bytes()).hexdigest(), entry["sha256"])
             self.assertTrue((output / "CheckpointPayload.ps1").is_file())
             script = (output / "CheckpointPayload.ps1").read_text(encoding="utf-8-sig")
+            self.assertIn(f"'{title.name}'", script)
             self.assertIn("$data.playableSlotCount -ne 52 -or $data.reservedSlotCount -ne 8", script)
             self.assertIn("'PBZRuntimePath.lua'", script)
             for name in (stage_checkpoint_210.ATTACK_PERMISSION, "ArenaLocale.lua", "ArenaLocaleEnglish.lua",

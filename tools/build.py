@@ -219,6 +219,7 @@ def check(args: argparse.Namespace) -> None:
     staging_files = [base / "PackageManifest.json",
                      runtime / "CheckpointPayload" / SCRIPTS_DIR / PRESETS]
     staging_files.extend(external / "ArenaMenuBackgrounds" / name for name in manifest["menuBackgrounds"])
+    staging_files.extend(external / "CheckpointMenuTitles" / name for name in manifest["menuTitles"])
     missing = [path.relative_to(external).as_posix() for path in staging_files if not path.is_file()]
     missing_generated = [name for name in RUNTIME_DATA
                          if not (ROOT / "src/runtime/Scripts" / name).is_file()]
@@ -243,7 +244,9 @@ def checkpoint_210(args: argparse.Namespace) -> None:
     base_presets = Path(args.base_presets).resolve(strict=True) if args.base_presets else None
     base_release = Path(args.base_release).resolve(strict=True) if args.base_release else None
     menu_backgrounds = Path(args.menu_backgrounds).resolve(strict=True) if args.menu_backgrounds else None
-    report = stage(base_presets, Path(args.output).resolve(), base_release=base_release, menu_backgrounds=menu_backgrounds)
+    menu_titles = Path(args.menu_titles).resolve(strict=True) if args.menu_titles else None
+    report = stage(base_presets, Path(args.output).resolve(), base_release=base_release,
+                   menu_backgrounds=menu_backgrounds, menu_titles=menu_titles)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
@@ -275,7 +278,8 @@ def parser() -> argparse.ArgumentParser:
     base = p.add_mutually_exclusive_group(required=True)
     base.add_argument("--base-release", help="Unpacked 2.0.3 release providing the original checkpoint presets")
     base.add_argument("--base-presets", help="Local five-map 2.0.3 preset bundle for staging")
-    p.add_argument("--menu-backgrounds", help="Directory containing the four reviewed arena background PNGs")
+    p.add_argument("--menu-backgrounds", help="Directory containing the reviewed arena background PNGs")
+    p.add_argument("--menu-titles", help="Directory containing new title PNGs (default: CheckpointMenuTitles beside backgrounds)")
     p.add_argument("--output", required=True, help="New staging directory")
     p.set_defaults(action=checkpoint_210)
     return result

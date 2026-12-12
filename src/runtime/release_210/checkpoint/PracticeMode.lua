@@ -394,25 +394,25 @@ function Mode:restoreEnemy(entry)
     end
 end
 
-function Mode:updateMove(entry, pawn, now, running, enemyCount)
-    if not self.selectedMove and not entry.move then return false end
+function Mode:updateMove(entry, pawn, now, running, enemyCount, selected)
+    if not selected and not entry.move then return false end
     if aiState(entry.actor) then CombatSpawn.challengeAI(entry.actor, false) end
     entry.resumeCombat, entry.engageRequest = true, nil
     local ok, owns = pcall(function()
-        if entry.move and entry.move.row ~= self.selectedMove then
+        if entry.move and entry.move.row ~= selected then
             local _, casting = entry.move:update(now, false)
             if casting then self.moveStatus = "等待收招"; return true end
             entry.move:close()
             entry.move, entry.moveRetryAt, entry.moveError = nil, nil, nil
         end
-        if not self.selectedMove then self.moveStatus = nil; return false end
+        if not selected then self.moveStatus = nil; return false end
         if enemyCount ~= 1 then self.moveStatus = "等待首领就位"; return true end
         if now < (entry.moveRetryAt or 0) then return true end
         if not entry.move and not running then
             self.moveStatus = self.state.ai and "靠近首领后出招" or "已暂停"
             return true
         end
-        if not entry.move then entry.move = PracticeMove.open(self.selectedMove, entry.actor, pawn) end
+        if not entry.move then entry.move = PracticeMove.open(selected, entry.actor, pawn) end
         self.moveStatus = entry.move:update(now, running)
         entry.moveError, entry.moveRetryAt = nil, nil
         return true
@@ -426,6 +426,10 @@ end
 function Mode:update(pawn, bosses, awake, now, externalAI)
     assert(not self.closed and type(bosses) == "table" and finite(now), "invalid practice update")
     if not self:ownsPlayer(pawn) then self:close(); return false, "practice player or world changed" end
+    if self.theaterCombat then
+        local ready, reason = self.theaterCombat:update(pawn, bosses, now)
+        assert(ready, reason)
+    end
     if self.pendingDamage and alive(pawn) then
         local selected = self.pendingDamage
         self.pendingDamage = nil
@@ -460,8 +464,17 @@ function Mode:update(pawn, bosses, awake, now, externalAI)
                     entry.healthGuard:close(); entry.healthGuard = nil
                 end
                 local running = self.state.ai and awake == true
-                if self:updateMove(entry, pawn, now, running and alive(pawn), #bosses) then
-                    -- The selected move owns this enemy until recovery or explicit stop.
+                local special = self.theaterCombat and self.theaterCombat.special
+                if special and special.guard.pawnAddress ~= address then special = nil end
+                local opener = special and self.theaterCombat.opener
+                if special and (special.requested or special.playing or special.finished) then
+                    -- Native paired execution, including its QTE, owns both actors
+                    -- until the theater retires this instance or activation times out.
+                    entry.engageRequest = nil
+                elseif self:updateMove(entry, pawn, now, (opener ~= nil or running) and alive(pawn),
+                    #bosses, opener or self.selectedMove) then
+                    -- F4 only drives the scripted opener. Do not start free AI
+                    -- or overwrite the move previously selected through F2.
                 elseif externalAI == true and self.state.ai == true then
                     -- Continue resource/health observation, while the stage
                     -- coordinator alone starts and confirms the new phase's AI.
@@ -482,6 +495,11 @@ function Mode:update(pawn, bosses, awake, now, externalAI)
                     if EncounterEngage.start(actor, pawn, entry.engageRequest, now) then
                         entry.resumeCombat, entry.engageRequest = nil, nil
                     else entry.resumeCombat = true end
+                end
+                if special and special.opener then
+                    -- Keep watching an already cast opener if F4 is switched
+                    -- off before its QTE. No further cast may start.
+                    special.inFlight = entry.move and entry.move.row == special.opener and entry.move.requestedAt ~= nil
                 end
                 if hp and maximum then
                     if (entry.health and hp < entry.health - EPSILON) or (entry.maximum and math.abs(maximum - entry.maximum) > EPSILON) then
@@ -522,6 +540,10 @@ end
 function Mode:close()
     self.closed = true
     local failures = {}
+    if self.theaterCombat then
+        local ok, reason = pcall(self.theaterCombat.close, self.theaterCombat)
+        if ok then self.theaterCombat = nil else failures[#failures + 1] = tostring(reason) end
+    end
     local released, releaseError = pcall(self.removeNoDamage, self)
     if not released then failures[#failures + 1] = tostring(releaseError) end
     local removed, reason = pcall(self.removeInvulnerability, self)

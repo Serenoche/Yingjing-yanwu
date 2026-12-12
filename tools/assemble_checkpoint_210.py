@@ -126,6 +126,7 @@ def stage_hashes(stage: Path, manifest: dict) -> dict[str, str]:
     checkpoint = manifest["flows"]["checkpoint"]
     expected = {name: entry["sha256"] for name, entry in checkpoint.items()}
     expected.update({f"UiAssets/{name}": digest for name, digest in manifest["menuBackgrounds"].items()})
+    expected.update(manifest["menuTitles"])
     actual = file_hashes(stage)
     if actual.keys() != expected.keys() | {PRESETS}:
         raise ValueError("Staged checkpoint files or menu artwork are incomplete")
@@ -272,6 +273,10 @@ def assemble(base: Path, stage: Path, native: Path, installer: Path, output: Pat
             shutil.copyfile(ROOT / "tools/dream_blueprint.html", package / "造梦编辑器.html")
             shutil.copyfile(ROOT / f"docs/RELEASE_NOTES_{version}.md", package / "更新说明.md")
             readme += "\n双击「造梦编辑器.html」可离线编排挑战，再把种子带入游戏。版本改动见「更新说明.md」。\n"
+        if "TheaterRuntime.lua" in staged:
+            readme += ("\n本包包含「剧院」。已安装早期 2.3.0 的玩家可直接覆盖升级。"
+                       "建议使用随包的 UE4SS 4.0.0 以支持鼠标调镜和 P 键推进。"
+                       "安装后从游戏主菜单进入「影境演武 → 剧院」，按 F7 定格拍照。\n")
         (package / "README.md").write_text(readme, encoding="utf-8")
         (package / "安装说明.txt").write_text(readme, encoding="utf-8-sig")
         write_json(package / "BuildProvenance.json", {

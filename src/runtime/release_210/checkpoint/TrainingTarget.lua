@@ -48,22 +48,31 @@ function Target.summary(mob)
     return table.concat({ Locale.text(rank), Locale.text(mob.role), familyLabel(mob.family) }, " · ")
 end
 
-function Target.filters()
+function Target.filters(mobsOnly)
     local index = { rank = 1, role = 1, family = 1 }
+    local shownRanks, shownRoles, shownFamilies = rankLabels, roles, families
+    if mobsOnly then
+        shownRanks = { table.unpack(rankLabels, 1, 3) }
+        shownRoles = { table.unpack(roles, 1, #roles - 1) }
+        shownFamilies = {}
+        for _, family in ipairs(families) do
+            if family ~= dummy.family then shownFamilies[#shownFamilies + 1] = family end
+        end
+    end
     local function row(key, label, labels)
         local display = key == "family" and familyLabel or Locale.text
         return { label = label, value = function() return display(labels[index[key]]) end,
             change = function(delta) index[key] = (index[key] - 1 + delta) % #labels + 1 end }
     end
 
-    local filters = { rows = { row("rank", "强度", rankLabels), row("role", "战斗定位", roles),
-        row("family", "家族", families) } }
+    local filters = { rows = { row("rank", "强度", shownRanks), row("role", "战斗定位", shownRoles),
+        row("family", "家族", shownFamilies) } }
     function filters:choices()
         local choices = {}
-        if index.rank == 1 and index.role == 1 and index.family == 1 then choices[1] = legacy end
-        local rank, role, family = ranks[index.rank], roles[index.role], families[index.family]
+        if not mobsOnly and index.rank == 1 and index.role == 1 and index.family == 1 then choices[1] = legacy end
+        local rank, role, family = ranks[index.rank], shownRoles[index.role], shownFamilies[index.family]
         local group = groupedRoles[role]
-        for _, mob in ipairs(catalog) do
+        for _, mob in ipairs(mobsOnly and mobs or catalog) do
             if (index.rank == 1 or mob.rank == rank)
                 and (index.role == 1 or mob.role == role or (group and group[mob.role]))
                 and (index.family == 1 or mob.family == family) then

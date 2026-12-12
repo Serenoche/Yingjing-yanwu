@@ -128,7 +128,9 @@ python tools/assemble_checkpoint_210.py --base "local-inputs/YingjingYanwu-2.0.3
 
 测试场、练习和挑战的总览都在左侧列表最后一项提供「进入战斗」。测试场排在「场景」后，练习和挑战排在「音乐」后。
 
-完整暂存从 `local-inputs/ArenaMenuBackgrounds` 读取四张经确认的原图，文件名为 `arena-background-music.png`、`arena-background-scene.png`、`arena-background-target.png` 和 `arena-background-character.png`。也可通过 `--menu-backgrounds` 指定目录。组装逐张校验 SHA-256，并复制到原版存点载荷的 `Scripts/UiAssets`。
+完整暂存从 `local-inputs/ArenaMenuBackgrounds` 读取五张经确认的原图，文件名为 `arena-background-music.png`、`arena-background-scene.png`、`arena-background-target.png`、`arena-background-character.png` 和 `arena-background-theater.png`。也可通过 `--menu-backgrounds` 指定目录。组装逐张校验 SHA-256，并复制到原版存点载荷的 `Scripts/UiAssets`。
+
+剧院题字从背景目录同级的 `CheckpointMenuTitles/MenuTitleTheater.png` 读取，可用 `--menu-titles` 指定题字目录。暂存器按 `menuTitles` 校验 SHA-256，写入 `Scripts/MenuTitleTheater.png`，与其他模式的题字放在一起。
 
 2.1.0 的原版存点流程共有 52 个场地。正道大营分组收录万钧、三高塔、乌冷霜和玉璧。断魂山分组包含故屋幻景·夜、巨物盘踞处（力者和锯者）和大梦倾颓处（梦华圣母）。戏梦山庄新增灵堂（囚锋）和演武场（玉鼎）。梅谷湖这批验收的场地包括梅谷乐坊、独眼之岛、水行帮船坞、陆家村浅滩、白蛇屋、白影陨落之处、梅谷村东岛和庞镇杀气塔炉内。目标设置选择普通游龙时带入庞镇场地，选择发狂游龙时带入梅谷湖的水行帮船坞。场景菜单将庞镇杀气塔炉内归入庞镇地区。
 

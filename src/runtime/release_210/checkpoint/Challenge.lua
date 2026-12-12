@@ -36,6 +36,7 @@ local ARENA_LEVEL = "PBZ_Duanhun_WP"
 local BELL_DATA = "/Script/ProjectPBZ.BellManager:GetBellData"
 local RESET_SLOT = "ManualSave947631"
 local WAKE_DISTANCE = 1650
+local THEATER_FREE_FIGHT = { id = "theater-free-fight", name = "自由对战" }
 local NO_COLOR = { R = 0, G = 0, B = 0, A = 0 }
 
 local function valid(object)
@@ -207,7 +208,7 @@ local function destroyPalaceMobs(roots)
     end
 end
 
-local function reloadChallenge(gameplay, pawn, slot, scene, onSceneChange)
+local function reloadChallenge(gameplay, pawn, slot, scene, onSceneChange, theaterBoss)
     local instance = gameplay:GetGameInstance(pawn)
     assert(valid(instance), "挑战存档接口不可用")
     local result = { ResultType = 255, LevelName = "", GameModeOptions = "" }
@@ -219,7 +220,7 @@ local function reloadChallenge(gameplay, pawn, slot, scene, onSceneChange)
         "无法重载所选演武场景的挑战前存档")
     assert(not preset or stringValue(result.GameModeOptions) == (preset.gameModeOptions or ""),
         "所选场景的成年角色模式不匹配")
-    if onSceneChange then onSceneChange(scene.id, gameplay, pawn) end
+    if onSceneChange then onSceneChange(scene.id, gameplay, pawn, theaterBoss) end
     if scene and scene.originalPath then
         require("StockCheckpoint").open(gameplay, pawn, scene, result)
     else
@@ -435,7 +436,8 @@ function Challenge.new(entry, enemyCycle, profilePath, playerCycle, skillLevel, 
         entry = entry, enemyCycle = enemyCycle, profilePath = profilePath,
         arenaLimits = Limits.copy(slots.arenaLimits, mode),
         playerCycle = playerCycle, skillLevel = skillLevel, slot = resetSlot or RESET_SLOT,
-        cyclePrefix = slots.cyclePrefix or "PBZArenaCycle", history = readHistory(profilePath),
+        cyclePrefix = slots.cyclePrefix or "PBZArenaCycle", history = slots.theater and {} or readHistory(profilePath),
+        theater = mode == "practice" and slots.theater == "boss" and "boss" or nil,
         status = "waiting", message = "等待" .. scene.name .. "的挑战场地加载",
         stageIndex = 1, bosses = {}, ownedActors = {},
         mode = mode, customPressure = customPressure, customPlayer = PlayerCustom.copy(slots.customPlayer, playerCycle),
@@ -467,6 +469,7 @@ function Challenge.new(entry, enemyCycle, profilePath, playerCycle, skillLevel, 
 end
 
 function Challenge:canUseBell()
+    if self.theater then return false end
     if self.palace then return self.status ~= "error" and self.palace:canUseBell() end
     return self.status ~= "won" and self.view ~= "victory"
         and not self.startedAt and not self.reloadAt and not self.reloadRequested and not self.phaseTravel
@@ -540,6 +543,7 @@ function Challenge:applyAbilityLoadout(pawn)
 end
 
 function Challenge:command(gameplay, system, pawn, realNow, command)
+    if self.theater then return end
     local action, settings = command.name, command.settings
     local victory = self.view == "victory"
     if action == "configure" and not victory and (not self.palace or self.bellOpen and self:canUseBell()) then
@@ -743,10 +747,20 @@ function Challenge:clearMounts()
     if self.mountCleanupError then print("[PBZJingYeMount] cleanup pending: " .. self.mountCleanupError .. "\n") end
 end
 
+-- Ordinary challenges have no practice controller. A missing theater controller
+-- during recovery must never grant the enemy permission to start fighting.
+local function aiAllowed(run)
+    if run.theater == "boss" then
+        return run.practice ~= nil and run.practice.state ~= nil and run.practice.state.ai == true
+            and (run.theaterFreeFight == true or run.practiceMove ~= nil)
+    end
+    return not run.practice or run.practice.state.ai ~= false
+end
+
 function Challenge:updateMounts()
     local running = (self.awake == true or self.transitionStep == "engage")
         and self.status ~= "won" and not self.reloadAt
-        and not (self.practice and self.practice.state.ai == false)
+        and aiAllowed(self)
     for _, mount in ipairs(self.mounts or {}) do mount:update(running == true) end
 end
 
@@ -879,6 +893,8 @@ function Challenge:closeMobPressure()
 end
 
 function Challenge:clearStage(retirePracticeBossBars, keepGauntletPreload)
+    if self.theaterTargetMenu then require("TitleHome").closeTheaterTarget(self) end
+    self.theaterRetireAt, self.theaterExitMontage = nil, nil
     self:closePracticeMenu()
     self.noHitBossDeathAt = nil
     if keepGauntletPreload then
@@ -1325,7 +1341,7 @@ function Challenge:close(mapTransition)
     self.loadoutApplied, self.action, self.bellOpen = false, nil, false
     self.customStatsPawn = nil
     self.stageIndex, self.advanceAt, self.anchor, self.encounterWorld = 1, nil, nil, nil
-    self.pendingScene = nil
+    self.pendingScene, self.pendingTheaterBoss = nil, nil
     self.status, self.message = "waiting", "等待" .. self.scene.name .. "的挑战场地加载"
 end
 
@@ -1563,10 +1579,10 @@ function Challenge:updateTransition(gameplay, system, pawn, now, realNow)
         return true
     end
     if self.transitionStep == "engage" then
-        if self.nativeSquad then self.nativeSquad:admitPlayer(pawn, realNow) end
-        if self.practice and not self.practice.state.ai then
+        if self.nativeSquad and not self.theater then self.nativeSquad:admitPlayer(pawn, realNow) end
+        if not aiAllowed(self) then
             self:closeTransition()
-            self.awake = true
+            self.awake = not self.theater
             self.status, self.message = "combat", "练习目标已就位，AI 已暂停"
             self.practicePhaseTransition, self.phasePreloadPlan, self.phasePreloadScope = nil, nil, nil
             return true
@@ -1788,6 +1804,7 @@ end
 -- waiting. The native CommonUI bell remains input owner throughout.
 function Challenge:updateMenuOnly(gameplay, system, pawn, now)
     if self.reloadRequested then return false end
+    if self.theaterTargetMenu then return require("TitleHome").updateTheaterTarget(self) end
     if self.practiceMenu then
         local menu = self.practiceMenu
         local ok, failure = pcall(menu.home.update, gameplay)
@@ -1861,7 +1878,7 @@ function Challenge:updateMenuOnly(gameplay, system, pawn, now)
         return true
     end
     if self.palace and not self:canUseBell() then return false end
-    if not self.palace and self.status == "ready" and not self.bellOpen then
+    if not self.theater and not self.palace and self.status == "ready" and not self.bellOpen then
         self.ability = self.ability or require("AbilityChallenge")
         local ok, reason = pcall(self.ability.captureInput, gameplay, pawn)
         if not ok and reason ~= self.inputCaptureError then
@@ -1871,7 +1888,7 @@ function Challenge:updateMenuOnly(gameplay, system, pawn, now)
     end
     -- The active native menu's OwnerBell is authoritative. Authored save-point
     -- distance or incomplete ground calibration must not suppress its service.
-    do
+    if not self.theater then
         local ok, active = pcall(Menu.update, gameplay, pawn, self:menuState(self:canUseBell()), self.onMenuAction)
         if not ok then
             pcall(Menu.close)
@@ -1900,14 +1917,27 @@ function Challenge:updateMenuOnly(gameplay, system, pawn, now)
         self:closeTransition()
         self.reloadRequested = true
         if self.observer then self.observer:close(); self.observer = nil end
+        local theaterBoss = self.pendingTheaterBoss
+        if theaterBoss and self.practice then
+            local released, reason = pcall(self.practice.close, self.practice)
+            if released then self.practice = nil
+            else print("[PBZTheater] F6 cleanup pending: " .. tostring(reason) .. "\n") end
+        end
         self:clearStage()
+        if theaterBoss then
+            self.entry, self.sceneChoice = theaterBoss.entry, theaterBoss.sceneChoice
+            self.openingScene, self.pendingTheaterBoss = self.pendingScene, nil
+            self.theaterExecution = false
+            self.practiceMove, self.theaterSelectedMove, self.theaterFreeFight = nil, nil, false
+            self.lastSample, self.startedAt = nil, nil
+        end
         self.stageIndex, self.anchor, self.advanceAt = 1, nil, nil
         self.roundMedicine, self.medicineDeadline = nil, nil
         self.customStatsPawn = nil
         self.phaseTravel, self.phaseTotals = nil, nil
         self.scene = self.pendingScene or self.openingScene or self.scene
         self.sceneId, self.pendingScene = self.scene.id, nil
-        reloadChallenge(gameplay, pawn, self.slot, self.scene, self.onSceneChange)
+        reloadChallenge(gameplay, pawn, self.slot, self.scene, self.onSceneChange, theaterBoss)
         return true
     end
 
@@ -1932,7 +1962,7 @@ end
 
 function Challenge:tick(gameplay, system, pawn, now)
     if self.reloadRequested then return end
-    if self.practiceMenu then self:updateMenuOnly(gameplay, system, pawn, now); return end
+    if self.practiceMenu or self.theaterTargetMenu then self:updateMenuOnly(gameplay, system, pawn, now); return end
     if self.status == "error" then
         if not self.palace then self:updateMenuOnly(gameplay, system, pawn, now) end
         return
@@ -1963,7 +1993,7 @@ function Challenge:tick(gameplay, system, pawn, now)
             assert(self.difficulty:update(pawn) ~= false, "挑战难度的玩家或场景已改变")
         end
         if self.lengtu and not self.markerCleanupError and self.status ~= "won" then
-            local running = self.awake == true and not (self.mode == "practice" and self.practice and self.practice.state.ai == false)
+            local running = self.awake == true and aiAllowed(self)
             self.lengtu:update(pawn, running)
         end
     end
@@ -1988,6 +2018,14 @@ function Challenge:tick(gameplay, system, pawn, now)
                 if self.practiceFault ~= message then print("[PBZTestArenaNative] Practice controls reset: " .. message .. "\n") end
                 self.practiceFault, self.practiceRetryAt = message, now + 1
                 if self.practice then pcall(self.practice.close, self.practice); self.practice = nil end
+                if self.theater then
+                    self.awake, self.theaterFreeFight, self.practiceMove = false, false, nil
+                    for _, actor in ipairs(self.bosses) do
+                        if valid(actor) and not actor:IsActorBeingDestroyed() and actor:IsAlive() then
+                            pcall(CombatSpawn.challengeAI, actor, false)
+                        end
+                    end
+                end
                 pcall(function() require("PracticeHud").close() end)
                 self.practiceHudRetryAt = nil
             else
@@ -2018,7 +2056,7 @@ function Challenge:tick(gameplay, system, pawn, now)
     end
     if self.nativeSquad then
         local changed = self.nativeSquad:update(not self.reloadAt and (self.awake or self.transitionStep == "engage")
-            and (not self.practice or self.practice.state.ai) or false,
+            and aiAllowed(self) or false,
             self.arenaEffects and (self.arenaLimits.enemyRegen or self.arenaLimits.shortStatus))
         if changed then Limits.bindEnemies(self) end
     end
@@ -2032,7 +2070,7 @@ function Challenge:tick(gameplay, system, pawn, now)
                 local practiceBossStage = usesPreparedPracticeTransition(self) and self.stageIndex or nil
                 local updated, reason = require("PracticeBossInfo").update(
                     gameplay:GetPlayerController(pawn, 0), targets, now, practiceBossStage,
-                    self.practice and self.practice.state.ai == false)
+                    not aiAllowed(self))
                 assert(updated ~= false, reason or "练习首领信息暂未就绪")
             end)
             if not shown then
@@ -2089,7 +2127,7 @@ function Challenge:tick(gameplay, system, pawn, now)
         -- before arenaContext permits this tick. Fill only the opening attempt,
         -- after that commit; clearStage/spawnStage also run between phases and
         -- must never restore consumables used in the preceding fight.
-        if self.stageIndex == 1 and not self.palace then
+        if self.stageIndex == 1 and not self.palace and not self.theater then
             self.roundMedicine = self.roundMedicine or ChallengeMedicine.new(pawn)
             self.medicineDeadline = self.medicineDeadline or now + 12
             local full, reason = self.roundMedicine:update(pawn, now, gameplay:GetPlayerController(pawn, 0))
@@ -2141,7 +2179,7 @@ function Challenge:tick(gameplay, system, pawn, now)
         if self.observer then
             self.observer:setBosses(self.bosses, self.stageIndex == #self.entry.stages)
         else
-            local telemetryPath = not self.palace and self.profilePath .. "/PBZChallengeTelemetry.csv" or nil
+            local telemetryPath = not self.theater and not self.palace and self.profilePath .. "/PBZChallengeTelemetry.csv" or nil
             self.observer = Signals.newEncounter(pawn, self.bosses, telemetryPath, self.stageIndex == #self.entry.stages)
         end
         if self.scene.standaloneLake then
@@ -2173,9 +2211,9 @@ function Challenge:tick(gameplay, system, pawn, now)
         end
         self.palace:keepArenaTargets(self, gameplay, pawn, realNow)
     end
-    local aiEnabled = not self.practice or self.practice.state.ai
+    local aiEnabled = aiAllowed(self)
     local near
-    if not self.awake and not self.palace and (aiEnabled or self.nativeSquad)
+    if not self.awake and not self.palace and not self.theater and (aiEnabled or self.nativeSquad)
         and (self.scene.runtimeModule ~= "XiguBossArena" or XiguBossArena.inside(pawn, self.scene)) then
         near = self.nativeSquad and self.nativeSquad:nearPlayer(pawn, WAKE_DISTANCE)
         if not near then
@@ -2200,7 +2238,7 @@ function Challenge:tick(gameplay, system, pawn, now)
     if recoveryError then self:restartAfterBossExit(recoveryError, realNow); return end
     if recovering then return end
     if self.nativeSquad then
-        if near or self.awake then self.nativeSquad:admitPlayer(pawn, realNow) end
+        if near or self.awake and (not self.theater or aiEnabled) then self.nativeSquad:admitPlayer(pawn, realNow) end
         self.nativeSquad:engage(pawn, self.awake and aiEnabled, realNow)
     end
     self:updateMounts()
@@ -2219,11 +2257,10 @@ function Challenge:tick(gameplay, system, pawn, now)
         -- original timing branch below, never a separately restarted clock.
         local living = self.observer:livingGroup()
         if #living > 1 or (#living == 1 and self.groupAggro) then
-            local enabled = not (self.practice and self.practice.state.ai == false)
             local group, complete = EncounterEngage.linkGroup(pawn, living, self.groupAggro, realNow,
-                enabled, sample.engaged == true)
+                aiEnabled, sample.engaged == true)
             local triggered = group and group.triggered
-            if enabled and triggered then self.awake = true end
+            if aiEnabled and triggered then self.awake = true end
             -- A final survivor only needs the pending group handoff. Native
             -- AI owns the fight again once that handoff has settled.
             self.groupAggro = group
@@ -2232,11 +2269,12 @@ function Challenge:tick(gameplay, system, pawn, now)
             self.groupAggro = nil
         end
     end
-    if self.practice and self.practice.startedCombat then self.awake = true end
+    if self.practice and self.practice.startedCombat and not self.theater then self.awake = true end
     if self.awake and not sample.playerDead and not sample.bossDead and nextGauntletScene(self) then
         advanceGauntletOpening(self, gameplay, system, pawn, "in-combat")
     end
-    local combatStarted = self.awake and (sample.engaged or (self.practice and self.practice.startedCombat))
+    local combatStarted = self.awake and (not self.theater or aiEnabled)
+        and (sample.engaged or (self.practice and self.practice.startedCombat))
         or (self.palace and (sample.engaged or sample.bossDead))
     if combatStarted and not self.startedAt then
         self.startedAt = sample.startedAt or now
@@ -2256,6 +2294,27 @@ function Challenge:tick(gameplay, system, pawn, now)
         self:checkpointLoadout(pawn,self.slot)
         self:record(pawn, sample, now, "failure")
         schedulePlayerRetry(self, pawn, realNow + 1.5, "玩家阵亡，正在重置挑战")
+        return
+    end
+    local cast = self.theater and self.practice and self.practice.theaterCombat
+    if self.theater and (sample.bossDead or sample.bossMissing or self.theaterRetireAt
+        or (cast and cast:finishedExecution(self.boss))) then
+        -- Native death can precede the final shot, or be suppressed entirely
+        -- by a story health floor. Retire only after the paired montage ends.
+        if not self.theaterRetireAt then
+            self.theaterRetireAt = now + 1
+            self.theaterExitMontage = pawn:GetCurrentMontage()
+        end
+        if now < self.theaterRetireAt then return end
+        local montage = pawn:GetCurrentMontage()
+        if valid(self.theaterExitMontage) and valid(montage)
+            and montage:GetAddress() == self.theaterExitMontage:GetAddress() then return end
+        self.practiceMove, self.theaterFreeFight = nil, false
+        if self.observer then self.observer:close(); self.observer = nil end
+        self:clearStage()
+        if self.practice then self.practice:set("ai", false); self.practice.startedCombat = false end
+        self.nextSpawn, self.spawnDeadline, self.startedAt = now + .15, nil, nil
+        self.status, self.message = "waiting", "正在重新准备剧院演员"
         return
     end
     if self.palace then
@@ -2328,6 +2387,14 @@ function Challenge:tick(gameplay, system, pawn, now)
 end
 
 function Challenge:openPracticeControls(gameplay, pawn)
+    if self.theater == "boss" then
+        self.practice = require("PracticeMode").new(pawn, gameplay:GetPlayerController(pawn, 0),
+            { ai = false, damageMode = "off", enemyRegen = false })
+        self.practice.theaterCombat = require("TheaterCombat").new(pawn, self.practice)
+        self.practice.theaterCombat:setExecution(self.theaterExecution == true)
+        self.practiceHudHidden = true
+        return
+    end
     self.practice = require("PracticeMode").new(pawn, gameplay:GetPlayerController(pawn, 0),
         self.phaseTravel and self.phaseTravel.controls, self.arenaLimits and self.arenaLimits.noHit)
 end
@@ -2351,7 +2418,7 @@ function Challenge:togglePracticeMenu(gameplay, pawn)
         if self.practiceMenu.home.requestPracticeMoveClose(self) then self:closePracticeMenu() end
         return true
     end
-    if not PracticeMove.available(self.mode, self.entry) or self.bellOpen or self.view
+    if (self.theater ~= "boss" and not PracticeMove.available(self.mode, self.entry)) or self.bellOpen or self.view
         or (self.status ~= "ready" and self.status ~= "combat") or gameplay:IsGamePaused(pawn)
         or #self.bosses ~= 1 or not valid(self.bosses[1]) then return false end
     local boss = self.bosses[1]
@@ -2371,11 +2438,19 @@ function Challenge:togglePracticeMenu(gameplay, pawn)
     if gameplay:SetGamePaused(controller, true) ~= true then return false, "无法暂停练习场" end
     self.practiceMenu = { home = home, gameplay = gameplay, controller = controller, world = worldAddress }
     self.view = "practiceMoves"
+    local selected = self.practiceMove
+    if self.theater then selected = self.theaterSelectedMove end
     local ok, opened = pcall(home.openPracticeMoves, pawn, controller, self, {
-        entry = self.entry, moves = moves, selected = self.practiceMove,
+        entry = self.entry, moves = moves, selected = selected,
+        theater = self.theater, freeFight = self.theater == "boss" and THEATER_FREE_FIGHT or nil,
     }, function(move)
         if #self.bosses == 1 and valid(self.bosses[1]) and self.bosses[1]:GetAddress() == bossAddress
             and not boss:IsActorBeingDestroyed() and boss:IsAlive() then
+            if self.theater == "boss" then
+                if self.theaterFreeFight and move ~= THEATER_FREE_FIGHT then self:theaterPose() end
+                self.theaterSelectedMove = move
+                return
+            end
             if move and self.practiceMove and move.id == self.practiceMove.id then return end
             if move then
                 local ai = CombatSpawn.ai(boss)
@@ -2394,11 +2469,106 @@ function Challenge:togglePracticeMenu(gameplay, pawn)
     return true
 end
 
+function Challenge:theaterPose()
+    if self.theater ~= "boss" or not self.practice then return false, "首领尚未就位" end
+    self.practiceMove, self.theaterFreeFight, self.awake = nil, false, false
+    return self.practice:set("ai", false)
+end
+
+function Challenge:theaterFight()
+    if self.theater ~= "boss" or not self.practice then return false, "首领尚未就位" end
+    self.practiceMove, self.awake, self.theaterFreeFight = nil, true, true
+    return self.practice:set("ai", true)
+end
+
+function Challenge:playTheaterMove()
+    if self.practice and self.practice.theaterCombat and self.practice.theaterCombat.opener then
+        return false, "请先按 F4 关闭互动处决"
+    end
+    local chosen = self.theaterSelectedMove
+    if not chosen then return false, "请先按 F2 选择招式" end
+    if not self.practice or #self.bosses ~= 1 or not valid(self.bosses[1])
+        or self.bosses[1]:IsActorBeingDestroyed() or not self.bosses[1]:IsAlive() then return false, "首领尚未就位" end
+    if chosen == THEATER_FREE_FIGHT then return self:theaterFight() end
+    local moves = PracticeMove.choices(self.bosses[1])
+    for _, group in ipairs({ moves.single, moves.combo }) do
+        for _, row in ipairs(group) do
+            if row.id == chosen.id then
+                local once = {}
+                for key, value in pairs(row) do once[key] = value end
+                once.theaterOnce = true
+                self.practiceMove, self.awake, self.theaterFreeFight = once, true, false
+                return self.practice:set("ai", true)
+            end
+        end
+    end
+    return false, "当前首领无法使用所选招式"
+end
+
+function Challenge:toggleTheaterBoss(gameplay, pawn)
+    local home = require("TitleHome")
+    if self.theaterTargetMenu then return home.toggleTheaterTarget(self) end
+    if self.view or self.practiceMenu or self.transitionStep or self.action
+        or (self.status ~= "ready" and self.status ~= "combat") then return false end
+    local flow = require("ArenaSetupFlow").newTheater("boss", {
+        bossId = self.entry.id, sceneChoice = self.sceneChoice,
+    })
+    return home.toggleTheaterTarget(self, gameplay, pawn, gameplay:GetPlayerController(pawn, 0), flow, function(chosen)
+        if self.reloadRequested or self.reloadAt or self.pawnAddress ~= pawn:GetAddress() then return end
+        local entry = Encounters.resolve(chosen.bossId)
+        if not entry or not entry.selectable or entry.category ~= "duel"
+            or #entry.stages ~= 1 or #entry.stages[1].members ~= 1 then return end
+        -- Re-evaluate the active choice for the new cast. Explicit compatible
+        -- scenes survive, while default and exclusive scenes follow the boss.
+        local id, choice = require("ArenaMenuCatalog").resolveScene(entry, self.sceneChoice, self.mode)
+        local scene = ArenaScenes.forEncounter(entry.id, id, self.mode)
+        if not ArenaScenes.available(scene.id, self.mode) then return end
+        local slot = PlayerProfile.slot(self.playerCycle, self.cyclePrefix, scene.id)
+        RetryPreload.close(self)
+        self.bossRecoveryRetried, self.bossRecoveryMessage = nil, nil
+        self.pendingTheaterBoss = { entry = entry, sceneChoice = choice }
+        self.slot, self.pendingScene = slot, scene
+        self.status, self.message, self.reloadAt = "resetting", "正在更换首领", gameplay:GetRealTimeSeconds(pawn)
+        print(("[PBZTheater] F6 boss=%s next=%s scene=%s choice=%s\n"):format(self.entry.id, entry.id, scene.id, choice))
+    end)
+end
+
+function Challenge:toggleTheaterExecution()
+    local enabled = not self.theaterExecution
+    if enabled and (not self.practice or not self.practice.theaterCombat or #self.bosses ~= 1
+        or not valid(self.bosses[1]) or self.bosses[1]:IsActorBeingDestroyed() or not self.bosses[1]:IsAlive()) then
+        return false, "首领尚未就位"
+    end
+    local combat = self.practice and self.practice.theaterCombat
+    if combat then
+        local previous = combat.opener
+        local ok, reason = combat:setExecution(enabled, self.bosses[1])
+        if not ok then return false, reason end
+        if previous or combat.opener then
+            -- Leave both free combat and the one-shot drill. The opener is
+            -- driven independently by the practice controller, even on respawn.
+            self:theaterPose()
+            print(("[PBZTheater] interaction %s %s\n"):format(enabled and "loop" or "stop", (combat.opener or previous).id))
+        end
+    end
+    self.theaterExecution = enabled
+    print(("[PBZTheater] F4 boss=%s execution=%s ai=%s\n"):format(
+        self.entry.id, tostring(enabled), tostring(aiAllowed(self))))
+    return true
+end
+
 function Challenge:practiceKey(key, gameplay, pawn)
     if self.mode ~= "practice" or self.reloadAt or self.reloadRequested or self.status == "error"
         or self.status == "won" then return false end
+    if self.theater == "boss" and key == "F6" then return self:toggleTheaterBoss(gameplay, pawn) end
+    if self.theaterTargetMenu then return false end
     if key == PracticeMove.key then return self:togglePracticeMenu(gameplay, pawn) end
     if self.view then return false end
+    if self.theater == "boss" then
+        if key == "F5" then return self:playTheaterMove() end
+        if key == "F4" then return self:toggleTheaterExecution() end
+        return false
+    end
     local hud = require("PracticeHud")
     if key == hud.toggleKey then
         self.practiceHudHidden = not self.practiceHudHidden

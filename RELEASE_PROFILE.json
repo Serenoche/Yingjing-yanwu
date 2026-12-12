@@ -9,7 +9,7 @@
   },
   "runtimeManifest": "src/runtime/release_210/Manifest.json",
   "runtimeModules": {
-    "checkpoint": 215
+    "checkpoint": 224
   },
   "nativeSources": {
     "barrier": "src/save_barrier",

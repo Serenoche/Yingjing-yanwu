@@ -119,7 +119,9 @@ end
 local function resumeCombat(run, record, actor, pawn, now)
     if not record.engageUntil then return end
     local at, height = pawn:K2_GetActorLocation(), run.scene.combatHeight
-    if not run.startedAt or (run.practice and run.practice.state.ai == false) or at.Z < height.min or at.Z > height.max
+    if not run.startedAt or (run.practice and run.practice.state.ai == false)
+        or (run.theater == "boss" and (not run.practice or not run.theaterFreeFight))
+        or at.Z < height.min or at.Z > height.max
         or not Terrain.contains(at, run.scene.combatBoundary) then
         record.engageUntil, record.engage = nil, nil
         return

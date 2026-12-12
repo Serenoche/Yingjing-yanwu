@@ -63,6 +63,32 @@ end
 
 function Flow:settings() return self.model:getSettings() end
 
+Flow.theaterBranches = {
+    { id = "moves", name = "招式演示" },
+    { id = "mob", name = "杂兵演示" },
+    { id = "boss", name = "首领演示" },
+}
+
+function Flow:openTheaterTarget()
+    self:open("target")
+    if self.theater == "boss" then self:openTargets(nil) end
+end
+
+function Flow.newTheater(branch, current)
+    assert(branch == "moves" or branch == "mob" or branch == "boss", "无效的剧院演示类型")
+    current = current or {}
+    local profile = require("PlayerProfile")
+    local self = Flow.new({
+        mode = branch == "boss" and "practice" or "training", category = "duel",
+        bossId = current.bossId, trainingMobId = current.trainingMobId,
+        sceneChoice = current.sceneChoice or "default", playerCycle = 6, enemyCycle = 0,
+        skillLevel = profile.skillCap(6), difficultyMode = 3,
+    })
+    self.theater = branch
+    if branch == "moves" then self:open("scene") else self:openTheaterTarget() end
+    return self
+end
+
 function Flow:showTargets(member)
     local count = self.draft:customCount()
     self.member = count > 0 and math.min(member or 1, count) or nil
@@ -103,7 +129,7 @@ function Flow:open(section)
     self.draft, self.page = self.model:fork(), section
     if section == "target" then
         if self.draft.settings.mode == "training" then
-            self.trainingFilters = require("TrainingTarget").filters()
+            self.trainingFilters = require("TrainingTarget").filters(self.theater == "mob")
             self:refreshTrainingTargets()
             self.focus = "parameter-1"
         else
@@ -151,8 +177,41 @@ function Flow:leaveCustom(apply)
     self.customBefore, self.customSkillBefore, self.customSection = nil, nil, nil
 end
 
+local function leaveSection(self)
+    self.draft, self.picker, self.member = nil, nil, nil
+    self.trainingFilters, self.trainingCount = nil, nil
+    self.page, self.focus = "overview", self.page
+end
+
+function Flow:advanceTheater(targetOnly)
+    local choice = assert(self.picker:current(), "没有可演示的目标")
+    if self.page == "scene" then
+        self.draft:chooseScene(choice.id)
+    elseif self.theater == "mob" then
+        self:chooseTrainingTarget(choice.id)
+    else
+        self.draft:chooseTarget(choice.id)
+    end
+    if self.page == "scene" or targetOnly then
+        local chosen = self.draft:getSettings()
+        chosen.theater = self.theater
+        chosen.customPlayer, chosen.customProfiles, chosen.customPressure, chosen.arenaLimits = nil, nil, nil, nil
+        if self.theater ~= "boss" then chosen.bossId, chosen.encounterId, chosen.category = nil, nil, nil end
+        return chosen
+    end
+    self.model = self.draft
+    leaveSection(self)
+    self:open("scene")
+end
+
 function Flow:back()
     local page = self.page
+    if self.theater then
+        if page ~= "scene" or self.theater == "moves" then return false end
+        leaveSection(self)
+        self:openTheaterTarget()
+        return true
+    end
     if page == "overview" then return false end
     if page == "playerCustom" then
         self:leaveCustom(false)
@@ -160,9 +219,7 @@ function Flow:back()
         self:showTargets(self.member)
         self.page, self.focus = "target", self:targetField()
     else
-        self.draft, self.picker, self.member = nil, nil, nil
-        self.trainingFilters, self.trainingCount = nil, nil
-        self.page, self.focus = "overview", page
+        leaveSection(self)
     end
     return true
 end

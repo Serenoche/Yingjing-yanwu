@@ -42,32 +42,34 @@ function Session:clear(pawn, refresh)
     if not self:owns(pawn) then return false, "private-economy-scope-ended" end
     local balance = pawn.ConsciousnessDust
     assert(integer(balance), "private arena currency is not a native int32")
-    if balance ~= 0 then
-        if refresh and balance > 0 and self.rewardReady then
-            -- Exact original signed-int function: the UI consumes its payload,
-            -- not the field each frame. Let this one private negative reset
-            -- reach the original UI; nested POST must not recursively reset.
+    local target = self.balance
+    if balance ~= target then
+        local change = target - balance
+        if refresh and (target > 0 or balance > 0) and integer(change) and self.rewardReady then
+            -- Send the initial balance through the signed native UI update once.
             self.resetting = true
-            local ok, reason = pcall(function() pawn:ChangeDustNumInternal(-balance) end)
+            local ok, reason = pcall(function() pawn:ChangeDustNumInternal(change) end)
             self.resetting = false
             if not ok then self.refreshUnavailable = tostring(reason) end
         elseif refresh then self.refreshUnavailable = "original signed currency UI reset unavailable" end
         if not self:owns(pawn) then return false, "private-economy-scope-ended" end
-        if refresh and pawn.ConsciousnessDust ~= 0 and not self.refreshUnavailable then
-            self.refreshUnavailable = "original signed currency UI reset did not clear the wallet"
+        if refresh and pawn.ConsciousnessDust ~= target and not self.refreshUnavailable then
+            self.refreshUnavailable = "original signed currency UI reset did not set the wallet"
         end
-        if pawn.ConsciousnessDust ~= 0 then pawn.ConsciousnessDust = 0 end
-        assert(pawn.ConsciousnessDust == 0, "private arena currency clear was rejected")
+        if pawn.ConsciousnessDust ~= target then pawn.ConsciousnessDust = target end
+        assert(pawn.ConsciousnessDust == target, "private arena currency update was rejected")
         self.corrections = self.corrections + 1
     end
     return true
 end
-function Economy.new(pawn, privateScope)
+function Economy.new(pawn, privateScope, balance)
     assert(type(privateScope) == "function", "private arena economy requires a live scope gate")
+    balance = balance or 0
+    assert(integer(balance) and balance >= 0, "private arena balance is invalid")
     local playerClass = StaticFindObject(PLAYER)
     assert(valid(playerClass) and not playerClass:HasAnyFlags(FORBIDDEN_FLAGS), "private arena player class is not ready")
     local self = setmetatable({ pawn = pawn, pawnAddress = valid(pawn) and pawn:GetAddress(), world = worldId(pawn),
-        playerClass = playerClass, privateScope = privateScope, corrections = 0 }, Session)
+        playerClass = playerClass, privateScope = privateScope, corrections = 0, balance = balance }, Session)
     assert(self.world and self:owns(pawn), "private arena economy cannot own this player/scope")
     assert(integer(pawn.ConsciousnessDust), "private arena player has no verified currency field")
     local ok, failure = pcall(function()
@@ -114,7 +116,7 @@ function Economy.new(pawn, privateScope)
                     assert(integer(object.CurrentDustNum) and integer(object.ChangeDustNum), "original currency UI payload has an unexpected schema")
                     -- Only this transient original payload UObject is changed.
                     -- No EventData/Actor/Tag/return/remote struct is rewritten.
-                    if object.CurrentDustNum ~= 0 then object.CurrentDustNum = 0 end
+                    if object.CurrentDustNum ~= self.balance then object.CurrentDustNum = self.balance end
                     if object.ChangeDustNum ~= 0 then object.ChangeDustNum = 0 end
                 end)
                 if not checked and not self.uiHookError then
@@ -131,7 +133,7 @@ function Economy.new(pawn, privateScope)
     if not ok then self:close(); error(failure, 0) end
     self.uiSynchronized = self.uiHook ~= nil and not self.refreshUnavailable
     self.status = self.hook and (self.uiSynchronized and "post-hook-and-ui-filter" or "balance-only-post") or "sampled-only"
-    print("[PBZTestArenaNative] Private arena 意识尘埃=0; policy=" .. self.status
+    print("[PBZTestArenaNative] Private arena 意识尘埃=" .. self.balance .. "; policy=" .. self.status
         .. "; original reward event retained; UI=" .. (self.uiSynchronized and "verified-payload-filter" or "not-assured") .. "\n")
     return self
 end
