@@ -16,7 +16,7 @@
       },
       "ArenaEconomy.lua": {
         "source": "src/runtime/checkpoint/Scripts/ArenaEconomy.lua",
-        "sha256": "bed3307ad86b6270f8747a368861184796eddf204755fc0048bb130ecb1da825"
+        "sha256": "22a438370ae8276b2016eb9683cd35d82e76d7aeaa31c7858e58bfa65390dde6"
       },
       "ArenaEquipmentMenu.lua": {
         "source": "src/runtime/release_210/menu/ArenaEquipmentMenu.lua",
@@ -68,7 +68,7 @@
       },
       "ArenaLocaleEnglish.lua": {
         "source": "src/common/ArenaLocaleEnglish.lua",
-        "sha256": "0a0859af13f470ccbf51eb7f83bc602ebf89da0740dd4f6f73ef8aef2518b3e9"
+        "sha256": "7e0e7aa99983311a8fc1de7ee5e27645220daee6c209aaba7843013c6bad4a81"
       },
       "ArenaMapPolicy.lua": {
         "source": "src/runtime/checkpoint/Scripts/ArenaMapPolicy.lua",
@@ -100,11 +100,11 @@
       },
       "ArenaSetupFlow.lua": {
         "source": "src/runtime/release_210/menu/ArenaSetupFlow.lua",
-        "sha256": "2b24d2f13536b3984e6572217ffca7c3ffec6a83c77d80d939dee6a0b6bc3b26"
+        "sha256": "b5b63626ce607ef84b6eb94f02a3e95b9345d2021eeb0647f8b92617024d3235"
       },
       "ArenaSetupMenu.lua": {
         "source": "src/runtime/release_210/menu/ArenaSetupMenu.lua",
-        "sha256": "61a11c2c6e7b6a77aef1aca6d0aba8b823316fd91a33f797960032b91352315e"
+        "sha256": "a0b47f7701c820341c6676cc30c9f6b6cf5d87c867dfcf3b3d76e4ef66fd93d4"
       },
       "ArenaStatusSpecial.lua": {
         "source": "src/arena_limits/ArenaStatusSpecial.lua",
@@ -120,7 +120,7 @@
       },
       "ArtAssets.lua": {
         "source": "src/runtime/release_210/menu/ArtAssets.lua",
-        "sha256": "59ae73b3689db4bc8e949de685b233c04516884bbba2856297daa7736d51ff57"
+        "sha256": "b4f695846fc665f4c5f6704d160d0810f58e4025b87cab6d455136dbf3292d76"
       },
       "AsyncClassLoad.lua": {
         "source": "src/runtime/checkpoint/Scripts/AsyncClassLoad.lua",
@@ -228,7 +228,7 @@
       },
       "Challenge.lua": {
         "source": "src/runtime/release_210/checkpoint/Challenge.lua",
-        "sha256": "d13cff180bc57898824e39d745c078f6cee86fb554b12609905cd60fcb7236c4"
+        "sha256": "9ba576612596adad41752f5d62583198264edc8175b7b48242ef855b800c8552"
       },
       "ChallengeLoadout.lua": {
         "source": "src/runtime/Scripts/ChallengeLoadout.lua",
@@ -236,7 +236,7 @@
       },
       "ChallengeMedicine.lua": {
         "source": "src/runtime/release_210/checkpoint/ChallengeMedicine.lua",
-        "sha256": "458e0f01e23b1020928f28c7bc5b13b87ea94afd6acafc88a5b2e388869debbf"
+        "sha256": "ee44eba90f9699fecbb8f75cf9451aba1b37625cdd4d8ada8ec01148f9d2d3a8"
       },
       "ChallengeMenu.lua": {
         "source": "src/runtime/release_210/checkpoint/ChallengeMenu.lua",
@@ -600,7 +600,7 @@
       },
       "NativeScreen.lua": {
         "source": "src/runtime/release_210/menu/NativeScreen.lua",
-        "sha256": "e0d0a883e1728f5a338331e25a98bf8edac5b2f3da46b88c35ca50fc15330a07"
+        "sha256": "47022fead0abbd5349fe2283131bf1606694d48022f21dc880c64974197ab6bb"
       },
       "NativeSelection.lua": {
         "source": "src/runtime/Scripts/NativeSelection.lua",
@@ -664,7 +664,7 @@
       },
       "PlayerDamageGuard.lua": {
         "source": "src/runtime/Scripts/PlayerDamageGuard.lua",
-        "sha256": "388077aeec5b63a8db7190168314edff3444b3035cb7a9388536ab61f6c35da5"
+        "sha256": "1cb2e3c482e4c57140488f9d9f86dbe9f3f1c54aa0e8afdd23437509d85bb2ca"
       },
       "PlayerProfile.lua": {
         "source": "src/runtime/release_210/checkpoint/PlayerProfile.lua",
@@ -680,15 +680,15 @@
       },
       "PracticeHud.lua": {
         "source": "src/runtime/checkpoint/Scripts/PracticeHud.lua",
-        "sha256": "5bdca5227ffd889e9b55a71105222455d68a6b6e0d01b3c6f1bd02061be0a716"
+        "sha256": "dc04d6fd2890815398e16b0a3eb4a94f711b28323f54098bfa4f0dc0573c7c21"
       },
       "PracticeMode.lua": {
         "source": "src/runtime/release_210/checkpoint/PracticeMode.lua",
-        "sha256": "2f8aabc884951860218d6575285668b3cf48352eca0a50c51416742314093a31"
+        "sha256": "80a8334566edd8337936516c5739e398acc8d7b351e5ab25b4c29388657443d4"
       },
       "PracticeMove.lua": {
         "source": "src/runtime/release_210/checkpoint/PracticeMove.lua",
-        "sha256": "579d68ba643dae824884834207e13a43aea8216b90e129d53b19e8aec50e70e5"
+        "sha256": "922c6d9aef926b6156bfc1b40243917fffc8d61011e68f17f34633f20b322ba3"
       },
       "PracticeMoveData.lua": {
         "source": "src/runtime/release_210/checkpoint/PracticeMoveData.lua",
@@ -696,7 +696,7 @@
       },
       "PracticeMoveUI.lua": {
         "source": "src/runtime/release_210/menu/PracticeMoveUI.lua",
-        "sha256": "e129c9d5660fb83e3c9166a5bdc186e342dea167627119495e3b5eb7c2dd2f29"
+        "sha256": "56bdfb3ed41b4a420f17ba3d52d5daab9f80e41741e73ade2a2a3d292a9d0f53"
       },
       "PracticePhaseBossBar.lua": {
         "source": "src/runtime/checkpoint/Scripts/PracticePhaseBossBar.lua",
@@ -766,13 +766,49 @@
         "source": "src/runtime/release_210/checkpoint/StockLakeLayout.lua",
         "sha256": "54fc9a777d204be4a2c79403ca999f7a74a5bcc6a596f2c19b2b03ce70217fdb"
       },
+      "TheaterAdvance.lua": {
+        "source": "src/theater/TheaterAdvance.lua",
+        "sha256": "24a33fd64ceba76efb16d2daea27a8747a14f45683866d71b642dfb1a0a08ede"
+      },
+      "TheaterCamera.lua": {
+        "source": "src/theater/TheaterCamera.lua",
+        "sha256": "5576891630c4e0d077da70e3175dc170920a277dea036eb1b250a2f6f5c62f50"
+      },
+      "TheaterCombat.lua": {
+        "source": "src/runtime/release_210/checkpoint/TheaterCombat.lua",
+        "sha256": "36f9bf9d1a6806032f5cdb6f989a5d7b205f4f4f35eef5cc2e7580e4a8d21f86"
+      },
+      "TheaterExecution.lua": {
+        "source": "src/theater/TheaterExecution.lua",
+        "sha256": "7e2970cef802c66a9aa329f4345664df341773327e7a0501bfbde3a1c757bca2"
+      },
+      "TheaterMouse.lua": {
+        "source": "src/theater/TheaterMouse.lua",
+        "sha256": "93c634b266a5beaaa3ed9329b57c1b02948425e4fa5fe57b31c21dfaf37f56e8"
+      },
+      "TheaterPhoto.lua": {
+        "source": "src/theater/TheaterPhoto.lua",
+        "sha256": "d9aa86737b7997848d751c0711e9c583bc14dc8594d87218daa7a189652f1e0a"
+      },
+      "TheaterPhotoInput.lua": {
+        "source": "src/theater/TheaterPhotoInput.lua",
+        "sha256": "86f4e25127e87ec469911b017d9ebe5e69fec171b92266d9da4e811e6aaa9d21"
+      },
+      "TheaterRuntime.lua": {
+        "source": "src/theater/TheaterRuntime.lua",
+        "sha256": "5186bc4908d2e6cc6c77f5a15943c0748ecf02aa9b18427eff6a5e579ad6b78b"
+      },
+      "TheaterSpeed.lua": {
+        "source": "src/theater/TheaterSpeed.lua",
+        "sha256": "925768d47fd1f15e8f73c44c4c4d66aca882a4bc0aef6076c113eddacc9ea3ba"
+      },
       "TieYuCombo.lua": {
         "source": "src/runtime/release_210/checkpoint/TieYuCombo.lua",
         "sha256": "d3177d7698ae61ac5db9520db979cfa85a5262f0e9c2bc471b48a53409d91741"
       },
       "TitleHome.lua": {
         "source": "src/runtime/release_210/checkpoint/TitleHome.lua",
-        "sha256": "9666f02ed23eaa3ff7377cfac5094e37a78241fb7cdad752e93f9fd92c7cca2a"
+        "sha256": "86ae9ed06283da8e03e8ab12c2e792945e42e63cb1bd29b4c502419937cbd9ab"
       },
       "TitleProbe.lua": {
         "source": "src/runtime/release_210/checkpoint/TitleProbe.lua",
@@ -780,7 +816,7 @@
       },
       "TitleSession.lua": {
         "source": "src/runtime/release_210/checkpoint/TitleSession.lua",
-        "sha256": "3a3a21dd093d8dfa31d5cd22bf793a4ce3528b36ba52f2fa9b8d087e1214a9e3"
+        "sha256": "466431644ac3d4693199a77586fdac0dced504bfcf1e81a09810724ba475b74f"
       },
       "TrainingBell.lua": {
         "source": "src/runtime/release_210/checkpoint/TrainingBell.lua",
@@ -808,7 +844,7 @@
       },
       "TrainingTarget.lua": {
         "source": "src/runtime/release_210/checkpoint/TrainingTarget.lua",
-        "sha256": "f618667ee037ef7b07cca591dc5e7b7feb9d2028701ca30784f255a1f8302e61"
+        "sha256": "640c7df1b2aed4178b1f461e7b62ece1bbacd158518eb9d10b1638737d21044d"
       },
       "UiUpdateTimer.lua": {
         "source": "src/runtime/checkpoint/Scripts/UiUpdateTimer.lua",
@@ -836,7 +872,7 @@
       },
       "XiguBossRecovery.lua": {
         "source": "src/runtime/release_210/checkpoint/XiguBossRecovery.lua",
-        "sha256": "c83b71441c68ed36df80514a891aca510a98e12db409f69a9f6647f31aa92f0e"
+        "sha256": "34d18a03167600db4dd96d838f6b9359b595f6d56610067699acc1e2f5dc7674"
       },
       "XiguBossScenes.lua": {
         "source": "src/runtime/release_210/checkpoint/XiguBossScenes.lua",
@@ -860,14 +896,18 @@
       },
       "main.lua": {
         "source": "src/runtime/release_210/checkpoint/main.lua",
-        "sha256": "619d73d472185f2f8d7d91eb86271beb5f249554e8893d77b5ae3ba38996e946"
+        "sha256": "4200aa552c6b8c5a66823a668821fa46cf132705464afa027df9fce7efc2ecce"
       }
     }
+  },
+  "menuTitles": {
+    "MenuTitleTheater.png": "20d4560233cea1f402a1912341b69d497255ecbb5824cf7afb8356ea3f5fe1ea"
   },
   "menuBackgrounds": {
     "arena-background-character.png": "1756bf7a0f8becea435e6147cae3aedca35ff13fc64584f10e0f5ada26526668",
     "arena-background-music.png": "1acf8d049b9ad67d3447d906540571035e19f4c3baaebf712c9debc3a647e881",
     "arena-background-scene.png": "02abbbff474c2a57feaec8ae1ecf55dc9679de974d6fd150c5d14eb179364db3",
-    "arena-background-target.png": "67d8fbb08ab67c6e945ff5743658183087132d241ebf2e0680284f808a835f51"
+    "arena-background-target.png": "67d8fbb08ab67c6e945ff5743658183087132d241ebf2e0680284f808a835f51",
+    "arena-background-theater.png": "01d1787e7db3e56a63e388e3b539eefb54928dd7e66aafd66e4a20d6acf43fa0"
   }
 }

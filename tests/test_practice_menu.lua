@@ -54,7 +54,7 @@ package.loaded.PortraitLayout = {
     end,
 }
 package.loaded.DreamPalaceUI = {
-    heading = function(_, title) assert(title == "招式练习") end,
+    heading = function(_, title) assert(title == "招式练习" or title == "选择演出招式") end,
     inkPanel = function(_, layer) inkLayer = layer end,
     direction = function() return direction end,
     confirmHeld = function() return confirm end,
@@ -62,7 +62,7 @@ package.loaded.DreamPalaceUI = {
     pointer = function(_, _, options)
         for i, option in ipairs(options) do
             local button, viewport = option.button, option.button.owner
-            if option.move then
+            if option.nativeHitOnly then
                 assert(option.nativeHitOnly and button.canvas == viewport.frame.content)
                 local y = cursor.Y - viewport.y
                 if cursor.X >= viewport.x and cursor.X < viewport.x + button.right and y >= 0 and y < viewport.h then
@@ -109,7 +109,7 @@ local entry = { id = "boss", name = "首领", category = "duel", stages = { { me
 local tab = require("PracticeMoveUI").open(session, screen,
     { entry = entry, moves = choices, selected = single },
     function(chosen) selected = chosen or false end, function() end)
-assert(portraitOpened and tab.tabs.single.selected and not tab.tabs.combo.selected and labels["蓝光"])
+assert(portraitOpened and not tab.fight and tab.tabs.single.selected and not tab.tabs.combo.selected and labels["蓝光"])
 tab.tabs.combo.click()
 assert(tab.tabs.combo.selected and not tab.tabs.single.selected)
 local rowEnd = tabbed["连斩"].right
@@ -229,7 +229,7 @@ package.loaded.TitleHome = {
     openPracticeMoves = function(_, controller, owner, data, choose)
         assert(controller == pc and data.entry == entry and data.moves == choices)
         if refuseOpen then return false end
-        native = { owner = owner, choose = choose }
+        native = { owner = owner, choose = choose, freeFight = data.freeFight }
         return true
     end,
     closePracticeMoves = function(owner)
@@ -324,4 +324,70 @@ assert(not hudRoot.panel and run.practiceHudHidden)
 assert(run:practiceKey("F4", gameplay, hero))
 tick()
 assert(hudRoot.panel and hudRoot.panel.visibility == 3 and not run.practiceHudHidden)
+run.theater, run.practiceHudHidden = "boss", true
+local previousStops = stopped
+run.practice.set = function(self, key, enabled) assert(key == "ai"); self.ai = enabled; return true end
+run.practice.theaterCombat = { setExecution = function(self, on) self.on = on; return true end }
+assert(not run:canUseBell() and not run:practiceKey("F5", gameplay, hero))
+assert(run:practiceKey("F2", gameplay, hero))
+local freeFight = assert(native.freeFight)
+assert(freeFight.name == "自由对战")
+local theaterMenu = require("PracticeMoveUI").open(session, screen,
+    { entry = entry, moves = choices, selected = freeFight, theater = "boss", freeFight = freeFight },
+    function(option) native.delivery = option end, noop)
+assert(theaterMenu.fight and theaterMenu.stop and theaterMenu.options[theaterMenu.focus].move == freeFight)
+assert(theaterMenu.fight.right < theaterMenu.stop.x and theaterMenu.fight.y > theaterMenu.scroll.y + theaterMenu.scroll.h)
+theaterMenu.tabs.combo.click()
+theaterMenu:select(#choices.combo + 1, true)
+theaterMenu.confirm, confirm = false, true
+theaterMenu:update()
+confirm = false
+assert(native.delivery == freeFight and run.theaterFreeFight ~= true)
+theaterMenu:close()
+run:updateMenuOnly(gameplay, nil, hero, 0)
+assert(run.theaterSelectedMove == freeFight and not run.theaterFreeFight and not run.practiceMove)
+assert(run:practiceKey("F5", gameplay, hero) and run.theaterFreeFight and run.practice.ai and not run.practiceMove)
+assert(run:practiceKey("F2", gameplay, hero))
+native.delivery = combo
+run:updateMenuOnly(gameplay, nil, hero, 0)
+assert(run.theaterSelectedMove == combo and not run.practiceMove and not run.theaterFreeFight and not run.practice.ai)
+assert(stopped == previousStops)
+assert(run:practiceKey("F5", gameplay, hero) and run.practiceMove.id == combo.id)
+local playing = run.practiceMove
+assert(playing ~= combo and playing.theaterOnce and run.practice.ai and run.awake)
+assert(run:practiceKey("F2", gameplay, hero))
+native.delivery = single
+run:updateMenuOnly(gameplay, nil, hero, 0)
+assert(run.theaterSelectedMove == single and run.practiceMove == playing)
+assert(run:practiceKey("F4", gameplay, hero) and run.theaterExecution and run.practice.theaterCombat.on)
+assert(run:practiceKey("F4", gameplay, hero) and not run.theaterExecution and run.practiceHudHidden)
+-- Switching from free combat to the QTE must leave ordinary AI off,
+-- even after the player toggles back, and preserve the actual F2 choice.
+assert(run:theaterFight())
+function run.practice.theaterCombat:setExecution(on)
+    self.opener = on and { id = "interactive" } or nil
+    return true
+end
+assert(run:practiceKey("F4", gameplay, hero) and run.theaterExecution)
+assert(not run.practiceMove and not run.theaterFreeFight and not run.practice.ai and not run.awake)
+assert(not run:practiceKey("F5", gameplay, hero) and run.theaterSelectedMove == single)
+assert(run:practiceKey("F4", gameplay, hero) and not run.theaterExecution)
+assert(not run.practice.ai and not run.awake and not run.practiceMove and run.theaterSelectedMove == single)
+assert(run:theaterPose() and not run.practiceMove and not run.practice.ai)
+assert(run:theaterFight() and run.practice.ai and run.awake)
+assert(run:practiceKey("F5", gameplay, hero) and run.practiceMove.id == single.id)
+assert(not run:practiceKey("F7", gameplay, hero))
+local oldChoices, originalCategory = choices, entry.category
+choices, entry.category = { single = {}, combo = {} }, "group"
+run.theaterSelectedMove = nil
+assert(run:practiceKey("F2", gameplay, hero) and native.freeFight == freeFight)
+local emptyMenu = require("PracticeMoveUI").open(session, screen,
+    { entry = entry, moves = choices, theater = "boss", freeFight = freeFight },
+    function(option) native.delivery = option end, noop)
+assert(#emptyMenu.options == 1 and emptyMenu.options[1].move == freeFight and not emptyMenu.stop)
+emptyMenu.fight.click()
+emptyMenu:close()
+run:updateMenuOnly(gameplay, nil, hero, 0)
+assert(run:practiceKey("F5", gameplay, hero) and run.theaterFreeFight)
+choices, entry.category = oldChoices, originalCategory
 print("F2 menu scope, pause, HUD visibility and F4 preference, portrait, tabs, badges and selection passed.")

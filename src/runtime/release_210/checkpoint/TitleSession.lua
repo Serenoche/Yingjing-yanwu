@@ -251,12 +251,17 @@ function TitleSession:requestArenaMenu()
     if self.options.integrated and self:allowArena() then self.reopenArenaMenu = true end
 end
 
-function TitleSession:changeArenaScene(sceneId, gameplay, context)
+function TitleSession:changeArenaScene(sceneId, gameplay, context, theaterBoss)
     assert((self.phase == "arena" or self.phase == "loading") and self.barrier and self.barrier.armed == true,
         "scene changes require an active protected arena transaction")
-    local scene = Scenes.get(sceneId, self.lastSettings and self.lastSettings.mode)
+    local settings = self.activeSettings and self.activeSettings.theater and self.activeSettings or self.lastSettings
+    local scene = Scenes.get(sceneId, settings and settings.mode)
+    if theaterBoss and settings and settings.theater == "boss" then
+        settings.bossId, settings.encounterId = theaterBoss.entry.id, theaterBoss.entry.id
+        settings.sceneChoice = theaterBoss.sceneChoice
+    end
     self.scene = scene
-    if self.lastSettings then self.lastSettings.sceneId, self.lastSettings.scene = scene.id, scene end
+    if settings then settings.sceneId, settings.scene = scene.id, scene end
     self.phase = "loading"
     self.profileCheckPending = true
     self.loadingMapEpoch, self.loadingWorldAddress = self.mapEpoch or 0, worldAddress(context)
@@ -273,6 +278,7 @@ end
 
 function TitleSession:checkpointLoadout(settings, customPlayer)
     if not self.options.integrated or not settings then return nil end
+    if settings.theater then return nil end
     local config = customPlayer or settings.customPlayer
     if not self.barrier.supportsLoadout then
         assert(not PlayerCustom.checkpoint(config), "角色设置需要支持自订属性的存点组件")
@@ -452,6 +458,20 @@ function TitleSession:enter(gameplay, menu, settings)
         assert(type(settings) == "table" and (settings.mode == "training" or settings.mode == "practice"
             or settings.mode == "challenge" or settings.mode == "bloody-palace"), "invalid MOD mode")
         local palace = settings.mode == "bloody-palace"
+        local theater = settings.theater
+        if theater then
+            local mode = ({ moves = "training", mob = "training", boss = "practice" })[theater]
+            assert(mode and mode == settings.mode, "剧院演示模式无效")
+            settings.playerCycle, settings.enemyCycle, settings.difficultyMode = 6, 0, 3
+            settings.skillLevel = PlayerProfile.skillCap(settings.playerCycle)
+            settings.customPlayer, settings.customProfiles, settings.customPressure, settings.arenaLimits = nil, nil, nil, nil
+            if theater == "moves" then settings.trainingMobId = nil end
+            if theater == "mob" then
+                local mob = require("TrainingTarget").resolve(settings.trainingMobId)
+                assert(mob and (mob.rank == "ordinary" or mob.rank == "elite"), "请选择有效杂兵")
+            end
+            if theater == "boss" then settings.category = "duel" end
+        end
         if palace and settings.palaceBlueprint then
             assert(self.options.palacePath, "蓝图入口未就绪")
             local blueprint = settings.palaceBlueprint
@@ -516,19 +536,30 @@ function TitleSession:enter(gameplay, menu, settings)
             local catalog = require("EncounterCatalog")
             local selectedId = settings.encounterId or settings.bossId
             local encounter, reason = catalog.resolve(selectedId)
-            if not encounter and catalog.isRetired(selectedId) then
+            if not theater and not encounter and catalog.isRetired(selectedId) then
                 encounter = catalog.list(catalog.retiredCategory(selectedId) or settings.category or "duel")[1] or catalog.list("duel")[1]
                 if encounter then settings.category = encounter.category end
             end
             assert(encounter and #encounter.stages > 0, reason or "invalid MOD challenge")
             assert(not settings.category or settings.category == encounter.category, "invalid MOD challenge category")
+            if theater == "boss" then
+                assert(encounter.selectable and #encounter.stages == 1 and #encounter.stages[1].members == 1,
+                    "首领演示需要单首领对决")
+            end
             settings.bossId, settings.encounterId, settings.category = encounter.id, encounter.id, encounter.category
+        end
+        if theater then
+            local encounter = theater == "boss" and require("EncounterCatalog").resolve(settings.encounterId) or nil
+            local choice = settings.sceneChoice or settings.sceneId
+            local sceneId, resolved = require("ArenaMenuCatalog").resolveScene(encounter, choice, settings.mode)
+            assert(choice == "default" or resolved == choice, "所选场地不适用于当前演示")
+            settings.sceneId, settings.sceneChoice = sceneId, resolved
         end
         settings.scene = Scenes.forEncounter(settings.mode ~= "training" and settings.encounterId or nil, settings.sceneId, settings.mode)
         settings.sceneId = settings.scene.id
         slot = PlayerProfile.slot(settings.playerCycle, self.options.cyclePrefix, settings.sceneId)
         self.scene = settings.scene
-        if not palace then self.lastSettings = settings end
+        if not palace and not theater then self.lastSettings = settings end
     end
     local manager = saveManager(menu)
     assert(manager:IsSummaryCacheReady(), "wait for the title save index to finish loading")

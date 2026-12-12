@@ -28,6 +28,9 @@ ARENA_COMPONENT_MODULES = ("ArenaComponents.lua", "ArenaLimits.lua", "ArenaLimit
                           "ArenaStatusSpecial.lua", "StatusBuildupHud.lua", "DreamPalaceRecovery.lua", "ArenaPakIntegrity.lua")
 LOCALE_MODULES = ("ArenaLocale.lua", "ArenaLocaleEnglish.lua")
 PRACTICE_MOVE_MODULES = ("PracticeMove.lua", "PracticeMoveData.lua", "PracticeMoveUI.lua")
+THEATER_MODULES = tuple(f"Theater{name}.lua" for name in (
+    "Advance", "Camera", "Combat", "Execution", "Mouse", "Photo", "PhotoInput", "Runtime", "Speed",
+))
 ATTACK_PERMISSION = "DreamPalaceAttackPermission.lua"
 MINGZHU_MODULES = tuple(f"Mingzhu{name}.lua" for name in (
     "AggressionParameters", "AggressionPolicy", "AggressionWave", "BattleMusic", "CombatWave",
@@ -56,7 +59,9 @@ JIALONGSHAN_MODULES = ("JialongshanScenes.lua",)
 MENU_MODULES = ("ArenaGalleryData.lua", "ArenaMenuCatalog.lua", "ArenaMenuData.lua",
                 "ArenaMusicPanel.lua", "ArenaSetupFlow.lua", "ArenaSetupMenu.lua")
 PLAYER_MODULES = ("PlayerCustom.lua", "PlayerCustomSlider.lua", "PlayerCustomStats.lua")
-MENU_BACKGROUNDS = tuple(f"arena-background-{page}.png" for page in ("music", "scene", "target", "character"))
+MENU_BACKGROUNDS = tuple(f"arena-background-{page}.png" for page in ("music", "scene", "target", "character", "theater"))
+# These titles ship alongside the inherited artwork but are absent from the base release.
+MENU_TITLES = ("MenuTitleTheater.png",)
 CHECKPOINT_ARTWORK = (
     "MenuTitleArena.png", "MenuTitleChallenge.png", "MenuTitleDream.png",
     "MenuTitleModFeatures.png", "MenuTitlePractice.png", "MenuTitleTest.png",
@@ -82,16 +87,16 @@ def read_sources(entries):
     return scripts
 
 
-def read_menu_backgrounds(entries, directory):
-    if entries.keys() != set(MENU_BACKGROUNDS):
-        raise ValueError("Invalid checkpoint menu background manifest")
+def read_menu_artwork(entries, directory, kind, prefix=""):
+    if directory is None:
+        return {}
     artwork = {}
     for name, expected in entries.items():
         path = directory / name
         content = path.read_bytes()
         if sha256(content).hexdigest() != expected:
-            raise ValueError(f"Menu background checksum mismatch: {path}")
-        artwork[f"UiAssets/{name}"] = content
+            raise ValueError(f"Menu {kind} checksum mismatch: {path}")
+        artwork[prefix + name] = content
     return artwork
 
 
@@ -114,7 +119,7 @@ def installer_check(*, include_ascii_junction=True, extra_modules=()):
              *LUJIACUN_MODULES, *PANGZHEN_MODULES, *MEIGUHU_MODULES, *XIMENG_MODULES, *DUANHUN_MODULES,
              *ZHENGDAODAYING_MODULES, *JIALONGSHAN_MODULES,
              *MENU_MODULES, *PLAYER_MODULES, "InputActionHint.lua",
-             *CHECKPOINT_ARTWORK, *(f"UiAssets/{name}" for name in MENU_BACKGROUNDS))
+             *CHECKPOINT_ARTWORK, *MENU_TITLES, *(f"UiAssets/{name}" for name in MENU_BACKGROUNDS))
     if include_ascii_junction:
         extra = (ASCII_JUNCTION_MODULE, *extra)
     names = ",\n        ".join(repr(name) for name in extra)
@@ -134,7 +139,7 @@ def checkpoint_extras(version):
     modules = (CURRENT_CHECKPOINT_EXTRAS + BLUEPRINT_MODULES + MINGZHU_MODULES
                + (ATTACK_PERMISSION,) + ARENA_COMPONENT_MODULES + LOCALE_MODULES)
     if version.startswith("2.3."):
-        modules += PRACTICE_MOVE_MODULES
+        modules += PRACTICE_MOVE_MODULES + THEATER_MODULES
     return modules
 
 
@@ -149,7 +154,8 @@ def load_runtime_sources():
                             + ZHENGDAODAYING_MODULES + JIALONGSHAN_MODULES)
     if (profile["schemaVersion"] != 2
             or manifest["schemaVersion"] != 1
-            or manifest.keys() != {"schemaVersion", "flows", "menuBackgrounds"}
+            or manifest.keys() != {"schemaVersion", "flows", "menuBackgrounds", "menuTitles"}
+            or manifest["menuTitles"].keys() != set(MENU_TITLES)
             or manifest["flows"].keys() != {"checkpoint"}
             or profile["runtimeModules"] != {"checkpoint": len(checkpoint)}
             or not {"HuaShanSquad.lua", "GauntletTravel.lua", "TieYuCombo.lua", ASCII_JUNCTION_MODULE,
@@ -162,7 +168,7 @@ def load_runtime_sources():
     return profile, manifest, read_sources(checkpoint)
 
 
-def stage(base_presets, output, *, base_release=None, menu_backgrounds=None):
+def stage(base_presets, output, *, base_release=None, menu_backgrounds=None, menu_titles=None):
     profile, manifest, scripts = load_runtime_sources()
 
     if base_release is not None:
@@ -172,7 +178,10 @@ def stage(base_presets, output, *, base_release=None, menu_backgrounds=None):
         base_presets = base_release / RUNTIME_DIR / "CheckpointPayload" / SCRIPTS_DIR / PRESETS
         menu_backgrounds = menu_backgrounds or ROOT / "local-inputs/ArenaMenuBackgrounds"
 
-    artwork = read_menu_backgrounds(manifest["menuBackgrounds"], menu_backgrounds) if menu_backgrounds is not None else {}
+    if menu_backgrounds is not None and menu_titles is None:
+        menu_titles = menu_backgrounds.parent / "CheckpointMenuTitles"
+    artwork = read_menu_artwork(manifest["menuBackgrounds"], menu_backgrounds, "background", "UiAssets/")
+    titles = read_menu_artwork(manifest["menuTitles"], menu_titles, "title")
 
     layout = load_layout()
     if scripts["XiguCheckpoint.lua"] != runtime_lua(layout):
@@ -227,11 +236,11 @@ def stage(base_presets, output, *, base_release=None, menu_backgrounds=None):
     with TemporaryDirectory(dir=output.parent, prefix="checkpoint-210-") as directory:
         staged = Path(directory) / "Checkpoint"
         scripts_dir = staged / "Scripts"
-        write_files(scripts_dir, {**scripts, **artwork})
+        write_files(scripts_dir, {**scripts, **artwork, **titles})
         (scripts_dir / PRESETS).write_bytes(presets)
         (staged / "CheckpointPayload.ps1").write_bytes(installer)
         staged.rename(output)
     return {"total": STOCK_CAPACITY, "playable": playable, "reserved": STOCK_CAPACITY - playable,
             "playerProfiles": len(bundle["players"]), "luaModules": len(scripts),
-            "menuBackgrounds": len(artwork),
+            "menuBackgrounds": len(artwork), "menuTitles": len(titles),
             "presetSha256": sha256(presets).hexdigest()}

@@ -79,11 +79,12 @@ local function full(slots)
     end
     return true
 end
-function Medicine.new(pawn)
+function Medicine.new(pawn, continuously)
     assert(valid(pawn), "medicine round player is unavailable")
     local world = unwrap(pawn:GetWorld())
     assert(valid(world), "medicine round world is unavailable")
-    return setmetatable({ pawnAddress=pawn:GetAddress(),worldAddress=world:GetAddress() },Session)
+    return setmetatable({ pawnAddress=pawn:GetAddress(),worldAddress=world:GetAddress(),
+        continuously = continuously == true },Session)
 end
 function Session:backpack(pawn)
     assert(valid(pawn) and pawn:GetAddress() == self.pawnAddress, "medicine round player changed")
@@ -131,13 +132,14 @@ function Session:refreshDisplay(pawn,controller,slots)
     return true
 end
 function Session:update(pawn,now,controller)
-    if self.done then return true end -- no reads or refills after this round is armed
+    if self.done and not self.continuously then return true end
     local ok,ready,reason = pcall(function()
         assert(type(now) == "number" and now == now and math.abs(now) < math.huge, "medicine restock clock is invalid")
         local bp = self:backpack(pawn)
         local slots = read(bp)
         if not self.selection or not sameSelection(self.selection,slots) or now < self.since then return self:waitFor(slots,now) end
         if now-self.since+0.000001 < STABLE_SECONDS then return false,"waiting for stable equipped medicine slots" end
+        if self.continuously and full(slots) then return true end
         local function refresh()
             local current = read(self:backpack(pawn))
             if not sameSelection(slots,current) then self:waitFor(current,now); return nil end
@@ -174,6 +176,7 @@ function Session:update(pawn,now,controller)
             self.displayRefreshed = refreshed and result == true
             refreshFailed = not refreshed
         end
+        if self.continuously then return true end
         self.done,self.selection,self.since = true,nil,nil
         local lines = {}
         for index=1,2 do

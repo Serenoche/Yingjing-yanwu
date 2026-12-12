@@ -1,2 +1,2 @@
-8dd526d400512aafec8b3740dce9a467a0901dd4f6246491ef0aa6ee2b41b7ae  yingjing-yanwu-v2.3.0-windows-x64.zip
-d02d41ceed715a6c8e6f2a636d4fb5021a80aba9f789aeb3b5986db74fea61b3  ReleaseNotes-v2.3.0.md
+ec62692cecd7ffa7d956c72854b6aa9d0ff7b1a7d905116e3d424bd151cbf73a  yingjing-yanwu-v2.3.0-windows-x64.zip
+513c963d043943efcc60777545bf078c0d919d750d01d6df5c8c2efe09933a88  ReleaseNotes-v2.3.0.md

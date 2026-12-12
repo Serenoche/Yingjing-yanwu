@@ -609,7 +609,9 @@ class InstallerP0Tests(unittest.TestCase):
         before = walk_files(self.install)
         plan = self.desktop_plan(click_check=True)
         self.assertEqual(plan["action"], "Install", plan)
-        self.assertEqual(plan["primaryLabel"], "仅覆盖演武 MOD", plan)
+        self.assertTrue(plan["primary"], plan)
+        self.assertEqual(plan["primaryLabel"], "安装 / 更新", plan)
+        self.assertEqual(plan["selectedLoader"], "Keep", plan)
         self.assertEqual(walk_files(self.install), before)
 
         self.operation("Install", keep_loader=True)

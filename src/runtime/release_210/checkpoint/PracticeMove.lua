@@ -356,6 +356,7 @@ function Drill:approach(now)
 end
 
 function Drill:update(now, running)
+    if self.finished then self:close(); return "演出完成", false end
     if self.closed or not self:isCurrent() or not valid(self.targeting)
         or not valid(self.pawn) or not same(self.pawn:GetWorld(), self.world) or not self.boss:IsAlive() then
         return "等待首领就位", false
@@ -378,8 +379,14 @@ function Drill:update(now, running)
         if not self.observed and now < self.requestedAt + START_TIMEOUT then return "等待出招确认", true end
         self.requestedAt = nil
         if self.observed then
+            if self.row.theaterOnce then
+                self.finished = true
+                self:close()
+                print(("[PBZTheater] %s 收招 游戏时间 %.2f\n"):format(self.row.name, now))
+                return "演出完成", false
+            end
             if self.row.cooldownOnEnd then self.cooldownUntil = now + self.cooldown end
-            self.nextAttempt = self.cooldownUntil > now and self.cooldownUntil or now + RECOVERY_GAP
+            self.nextAttempt = self.cooldownUntil > now and self.cooldownUntil or now + (self.row.recoveryGap or RECOVERY_GAP)
             self.waitStatus = "等待出招"
             print(("[PBZPracticeMove] %s 收招 #%d 游戏时间 %.2f\n"):format(self.row.name, self.count, now))
         else

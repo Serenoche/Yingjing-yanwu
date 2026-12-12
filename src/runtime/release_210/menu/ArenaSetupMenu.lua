@@ -168,6 +168,14 @@ function View:readPressure()
 end
 
 function View:apply()
+    if self.flow.theater then
+        local chosen = self.flow:advanceTheater(self.targetOnly)
+        if chosen then
+            self.starting = true
+            self.start(chosen)
+        else self:render() end
+        return
+    end
     self:readPressure()
     if self.flow.page == "music" then
         if not self.musicPanel then return end
@@ -596,7 +604,12 @@ function View:pickRow(index, item, x, y, width, height, canvas, thumbnail)
     }
     local key = "pick-" .. item.id
     local action
-    if flow.trainingFilters then
+    if flow.theater then
+        action = function()
+            assert(flow.picker:select(item.id), "所选项目不在当前列表")
+            self:apply()
+        end
+    elseif flow.trainingFilters then
         action = function()
             flow:chooseTrainingTarget(item.id)
             self.trainingSelected:SetText(Locale.ftext(item.name))
@@ -630,12 +643,13 @@ end
 function View:drawTrainingTarget()
     local flow = self.flow
     local target = require("TrainingTarget")
-    UI.inkPanel(self.screen, self.layer, 110, 203, 555, self.targetOnly and 317 or 536, .88)
+    local filtersOnly = self.targetOnly or flow.theater
+    UI.inkPanel(self.screen, self.layer, 110, 203, 555, filtersOnly and 317 or 536, .88)
     self:text("筛选", 134, 227, 492, 44, true, 30)
     for index, field in ipairs(flow.trainingFilters.rows) do
         self:addField(index, 134, 282 + (index - 1) * 67, 502, 57, false, field)
     end
-    if not self.targetOnly then
+    if not filtersOnly then
         self:line(134, 507, 502)
         self:text("敌人设置", 134, 518, 492, 43, true, 30)
         self:addField(5, 134, 570, 502, 57)
@@ -652,6 +666,7 @@ function View:drawTrainingTarget()
     if #flow.picker.groups > 1 then self:drawFilters(724, 550, 852, "页码") end
 
     UI.inkPanel(self.screen, self.layer, 1335, 203, 479, 418, .88)
+    if flow.theater then return end
     self:line(1360, 449, 429)
     self:text("已选目标", 1360, 467, 429, 37, false, 25)
     local mob = target.option(flow.draft.settings.trainingMobId)
@@ -662,12 +677,13 @@ end
 
 function View:drawTarget()
     local flow = self.flow
-    self:drawTargetFields(flow.page == "targetChoice")
+    if not flow.theater then self:drawTargetFields(flow.page == "targetChoice") end
     local entries = flow.picker:entries()
     local grid = usesTargetGrid(flow)
     local height = grid and (math.ceil(#entries / GRID_COLUMNS) - 1) * GRID_STEP + GRID_TILE
         or #entries * LIST_ROW_HEIGHT
-    local content = self:scrollChoices(705, 226, 435, 574, height)
+    local left = flow.theater and 300 or 705
+    local content = self:scrollChoices(left, 226, 435, 574, height)
     for index, item in ipairs(entries) do
         if grid then
             local slot = index - 1
@@ -677,7 +693,7 @@ function View:drawTarget()
             self:pickRow(index, item, 12, 11 + (index - 1) * LIST_ROW_HEIGHT, 403, LIST_ROW_HEIGHT, content)
         end
     end
-    if grid then self:drawFilters(705, 424, 823) end
+    if grid then self:drawFilters(left, 424, 823) end
 end
 
 function View:drawScene()
@@ -848,7 +864,7 @@ function View:tickMusic()
 end
 
 function View:refreshBackground(page)
-    local key = page == "targetChoice" and "target" or page == "limits" and "character"
+    local key = self.flow.theater and "theater" or page == "targetChoice" and "target" or page == "limits" and "character"
         or page == "playerCustom" and "character" or page
     if key == self.backgroundPage then return end
     remove(self.backgroundLayer)
@@ -882,12 +898,19 @@ function View:render()
     local selectedMode = self.flow.model.settings.mode
     local mode = selectedMode == "training" and "测试场" or selectedMode == "practice" and "练习模式" or "挑战模式"
     local title = TITLES[page] or mode
-    if self.flow.trainingFilters then title = self.targetOnly and "重选目标" or "测试对象"
+    if self.flow.theater then
+        mode = "剧院"
+        title = page == "scene" and "场地选择" or self.flow.theater == "mob" and "杂兵选择" or "首领选择"
+    elseif self.flow.trainingFilters then title = self.targetOnly and "重选目标" or "测试对象"
     elseif page == "playerCustom" then
         local section = require("PlayerCustom").section(self.flow.customSection)
         title = Locale.text(section.label) .. " · " .. Locale.text(Profile.rank(self.flow.draft.settings.playerCycle))
     end
-    self:text(title, 110, 62, 740, 91, true, 55)
+    if page == "overview" then
+        UI.heading(self.screen, mode, self.layer)
+    else
+        self:text(title, 110, 62, 740, 91, true, 55)
+    end
     if page == "overview" then self:drawOverview()
     elseif page == "character" then self:drawCharacter()
     elseif page == "limits" then self:drawLimits()

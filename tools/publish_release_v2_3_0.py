@@ -16,14 +16,14 @@ import urllib.request
 
 REPOSITORY = "Serenoche/Yingjing-yanwu"
 BRANCH = "refs/heads/release/publish-v2.3.0"
-SOURCE = "3ed921e40c398c2e732836e164883c5149ab80db"
+SOURCE = "aafb79d9d0c74aae24b3cb1bb0f7f20233b4ce74"
 TAG = "v2.3.0"
 TITLE = "影境演武 v2.3.0"
 PREFIX = "/repos/" + REPOSITORY
 SPECS = {
-    'yingjing-yanwu-v2.3.0-windows-x64.zip': (38894578, '8dd526d400512aafec8b3740dce9a467a0901dd4f6246491ef0aa6ee2b41b7ae', 'application/zip', None),
-    'ReleaseNotes-v2.3.0.md': (2784, 'd02d41ceed715a6c8e6f2a636d4fb5021a80aba9f789aeb3b5986db74fea61b3', 'text/markdown', 'docs/releases/v2.3.0.md'),
-    'SHA256SUMS.txt': (193, 'aed482ad3fd5c8fb31bc8e23a63227fb188f0d4aea59a33d9d875b7b12133984', 'text/plain', 'docs/releases/v2.3.0-SHA256SUMS.txt'),
+    'yingjing-yanwu-v2.3.0-windows-x64.zip': (41466005, 'ec62692cecd7ffa7d956c72854b6aa9d0ff7b1a7d905116e3d424bd151cbf73a', 'application/zip', None),
+    'ReleaseNotes-v2.3.0.md': (5158, '513c963d043943efcc60777545bf078c0d919d750d01d6df5c8c2efe09933a88', 'text/markdown', 'docs/releases/v2.3.0.md'),
+    'SHA256SUMS.txt': (193, '7e21c4ae5c6addc68d95d085c934c593254bb630bf3f1d265a59092feab6a882', 'text/plain', 'docs/releases/v2.3.0-SHA256SUMS.txt'),
 }
 
 
@@ -136,7 +136,7 @@ class GitHub:
                     and re.fullmatch(re.escape(PREFIX) + r"/releases/[1-9][0-9]*/assets", parts.path)
                     and not parts.fragment, "Upload endpoint differs")
             query = urllib.parse.parse_qs(parts.query, strict_parsing=True)
-            require(set(query) == {"name"} and len(query["name"]) == 1 and query["name"][0] in SPECS, "Upload name differs")
+            require(set(query) == {"name"} and len(query["name"]) == 1 and query["name"][0] in {staging(n) for n in SPECS}, "Upload name differs")
             url = path
         else:
             require(path.startswith(PREFIX + "/") and "\r" not in path and "\n" not in path, "API path differs")
@@ -159,6 +159,7 @@ class GitHub:
                 with self.opener.open(request, timeout=90) as response:
                     result = response.read(8 * 1024 * 1024 + 1)
                 require(len(result) <= 8 * 1024 * 1024, "API response exceeds bound")
+                if response.status == 204: return None
                 return json.loads(result.decode("utf-8"), object_pairs_hook=unique_object)
             except urllib.error.HTTPError as error:
                 if error.code == 404 and allow_missing:
@@ -183,70 +184,6 @@ def positive_id(value):
 def main_pin(api):
     result = api.request("GET", PREFIX + "/git/ref/heads/main")
     require(result["object"]["type"] == "commit" and result["object"]["sha"] == SOURCE, "main moved; publication refused")
-
-
-def tag_pin(api, required=False):
-    result = api.request("GET", PREFIX + "/git/ref/tags/" + TAG, allow_missing=True)
-    if result is None:
-        require(not required, "Expected tag is missing")
-        return False
-    target, visited = result["object"], set()
-    for _ in range(8):
-        require(isinstance(target.get("sha"), str) and re.fullmatch("[0-9a-f]{40}", target["sha"]), "Invalid tag object")
-        if target["type"] == "commit":
-            require(target["sha"] == SOURCE, "Tag points to another commit; never force-update it")
-            return True
-        require(target["type"] == "tag" and target["sha"] not in visited, "Invalid annotated tag chain")
-        visited.add(target["sha"])
-        target = api.request("GET", PREFIX + "/git/tags/" + target["sha"])["object"]
-    raise PublicationError("Annotated tag chain is too deep")
-
-
-def list_pages(api, path):
-    results = []
-    for page in range(1, 21):
-        items = api.request("GET", path + f"?per_page=100&page={page}")
-        require(isinstance(items, list), "Expected API list")
-        results.extend(items)
-        if len(items) < 100:
-            return results
-    raise PublicationError("API list exceeds reviewed bound")
-
-
-def find_release(api):
-    # Authenticated list includes resumable drafts; a tag endpoint alone is insufficient.
-    found = [release for release in list_pages(api, PREFIX + "/releases") if release.get("tag_name") == TAG]
-    require(len(found) <= 1, "Multiple releases use the target tag")
-    return found[0] if found else None
-
-
-def release_pin(release, plan, draft):
-    positive_id(release["id"])
-    require(release.get("tag_name") == TAG and release.get("target_commitish") == SOURCE
-            and release.get("name") == TITLE and release.get("prerelease") is False
-            and release.get("draft") is draft, "Existing release identity/state differs")
-    if draft:
-        require(release.get("body") == plan.body, "Draft body/manifest marker differs; refusing to adopt it")
-
-
-def asset_pin(remote, asset):
-    positive_id(remote["id"])
-    require(remote.get("name") == asset.name and remote.get("size") == asset.size
-            and remote.get("state") == "uploaded" and remote.get("digest") == "sha256:" + asset.sha256,
-            "Existing/uploaded asset differs or digest is not ready; no replacement/deletion")
-
-
-def assets_state(api, release, plan, complete=False):
-    found = list_pages(api, PREFIX + f"/releases/{positive_id(release['id'])}/assets")
-    desired = {asset.name: asset for asset in plan.assets}
-    present = {}
-    for remote in found:
-        name = remote.get("name")
-        require(name in desired and name not in present, "Unexpected/duplicate release asset; preserving release")
-        asset_pin(remote, desired[name])
-        present[name] = remote
-    require(not complete or set(present) == set(desired), "Release assets are incomplete")
-    return present
 
 
 def materialize(api, asset):
@@ -278,66 +215,151 @@ def upload_url(release, name):
     return url + "?" + urllib.parse.urlencode({"name": name})
 
 
+RELEASE_ID = 478517869
+BEFORE = '3ed921e40c398c2e732836e164883c5149ab80db'
+BEFORE_BODY = 'e91792e99b165363747e7bce959a7e74d13ea845eb2711fb80a12920aadeff38'
+PREVIOUS = {
+    'ReleaseNotes-v2.3.0.md': (866287408, 2784, 'sha256:d02d41ceed715a6c8e6f2a636d4fb5021a80aba9f789aeb3b5986db74fea61b3'),
+    'SHA256SUMS.txt': (866287461, 193, 'sha256:aed482ad3fd5c8fb31bc8e23a63227fb188f0d4aea59a33d9d875b7b12133984'),
+    'yingjing-yanwu-v2.3.0-windows-x64.zip': (866287271, 38894578, 'sha256:8dd526d400512aafec8b3740dce9a467a0901dd4f6246491ef0aa6ee2b41b7ae'),
+}
+RELEASE_PATH = PREFIX + f"/releases/{RELEASE_ID}"
+
+
+def staging(name):
+    return "incoming-" + SOURCE[:10] + "-" + name
+
+
+def backup(name):
+    return "previous-" + BEFORE[:10] + "-" + name
+
+
+def normalized(body):
+    return body.replace("\r\n", "\n").strip()
+
+
+def current_tag(api):
+    target = api.request("GET", PREFIX + "/git/ref/tags/" + TAG)["object"]
+    require(target["type"] == "commit" and target["sha"] in (BEFORE, SOURCE), "Unexpected tag target")
+    return target["sha"]
+
+
+def release_state(api, plan):
+    page = api.request("GET", RELEASE_PATH)
+    require(page["id"] == RELEASE_ID and page["tag_name"] == TAG and page["name"] == TITLE
+            and not page["draft"] and not page["prerelease"] and not page.get("immutable")
+            and page["target_commitish"] in (BEFORE, SOURCE), "Release identity or state changed")
+    body = normalized(page["body"])
+    require(body == normalized(plan.body) or digest(body.encode()) == BEFORE_BODY, "Release notes changed")
+    return page
+
+
+def verify_file(item, name, original):
+    require(item.get("state") == "uploaded", "Not an uploaded asset")
+    if original:
+        require((item["id"], item["size"], item["digest"]) == PREVIOUS[name], "Previous asset differs")
+    else:
+        size, pin = SPECS[name][:2]
+        require(item["size"] == size and item["digest"] == "sha256:" + pin, "New file checksum differs")
+    positive_id(item["id"])
+
+
+def inventory(api):
+    rows = api.request("GET", RELEASE_PATH + "/assets?per_page=100")
+    valid = {key: name for name in SPECS for key in (name, staging(name), backup(name))}
+    found = {}
+    for row in rows:
+        key = row["name"]
+        require(key in valid and key not in found, "Unknown or duplicate attachment")
+        name = valid[key]
+        old = row["id"] == PREVIOUS[name][0]
+        require(key == name or key == (backup(name) if old else staging(name)), "Unexpected asset name")
+        verify_file(row, name, old)
+        found[key] = row
+    for name in SPECS:
+        require(name in found or (backup(name) in found and staging(name) in found), "Missing release data")
+    return found
+
+
+def rename(api, item, name, dest, old):
+    verify_file(item, name, old)
+    row = api.request("PATCH", PREFIX + "/releases/assets/" + str(item["id"]), body={"name": dest})
+    require(row["id"] == item["id"] and row["name"] == dest, "Rename was not confirmed")
+    verify_file(row, name, old)
+
+
+def complete(api, plan):
+    main_pin(api)
+    require(current_tag(api) == SOURCE, "Updated tag is not visible")
+    page = release_state(api, plan)
+    require(normalized(page["body"]) == normalized(plan.body), "Updated notes differ")
+    assets = inventory(api)
+    for name in SPECS:
+        require(name in assets and staging(name) not in assets, "Release switch is incomplete")
+        verify_file(assets[name], name, False)
+    return assets
+
+
 def publish(api, plan):
     main_pin(api)
-    tag_exists = tag_pin(api)
-    release = find_release(api)
-    if release and release.get("draft") is False:
-        require(tag_exists, "Published release has no pinned tag")
-        release_pin(release, plan, False)
-        assets_state(api, release, plan, complete=True)
-        return {"status": "already-published-verified", "releaseId": release["id"]}
-    present = {}
-    if release:
-        release_pin(release, plan, True)
-        present = assets_state(api, release, plan)
-    # All bytes needed for this attempt are verified before the first API mutation.
-    prepared = {asset.name: materialize(api, asset) for asset in plan.assets if asset.name not in present}
-    main_pin(api)
-    if not tag_pin(api):
-        api.request("POST", PREFIX + "/git/refs", body={"ref": "refs/tags/" + TAG, "sha": SOURCE})
-    tag_pin(api, required=True)
-    if not release:
-        release = api.request("POST", PREFIX + "/releases", body={"tag_name": TAG, "target_commitish": SOURCE,
-            "name": TITLE, "body": plan.body, "draft": True, "prerelease": False, "make_latest": "false"})
-        release_pin(release, plan, True)
+    current_tag(api)
+    page = release_state(api, plan)
+    items = inventory(api)
+    # Upload and verify everything under distinct names before touching any live URL.
     for asset in plan.assets:
-        if asset.name in present:
+        name, stage = asset.name, staging(asset.name)
+        if stage in items or (name in items and items[name]["id"] != PREVIOUS[name][0]):
             continue
-        # Concurrency also includes manual UI/API edits outside this workflow.
-        # Never upload after observing that the draft was already published.
-        current = api.request("GET", PREFIX + f"/releases/{release['id']}")
-        if current.get("draft") is False:
-            release_pin(current, plan, False)
-            assets_state(api, current, plan, complete=True)
-            tag_pin(api, required=True)
-            return {"status": "already-published-verified", "releaseId": current["id"]}
-        release_pin(current, plan, True)
-        present = assets_state(api, current, plan)
-        if asset.name in present:
-            continue
-        uploaded = api.request("POST", upload_url(release, asset.name), raw=prepared[asset.name], media=asset.content_type)
-        positive_id(uploaded["id"])
-        for attempt in range(3):
-            if uploaded.get("digest"):
+        raw = materialize(api, asset)
+        item = api.request("POST", upload_url(page, stage), raw=raw, media=asset.content_type)
+        require(item["name"] == stage, "Unexpected upload name")
+        for attempt in range(5):
+            if item.get("digest"):
                 break
-            time.sleep(1)
-            uploaded = api.request("GET", PREFIX + f"/releases/assets/{uploaded['id']}")
-        asset_pin(uploaded, asset)
-    assets_state(api, release, plan, complete=True)
+            time.sleep(2)
+            item = api.request("GET", PREFIX + "/releases/assets/" + str(positive_id(item["id"])))
+        verify_file(item, name, False)
     main_pin(api)
-    tag_pin(api, required=True)
-    current = api.request("GET", PREFIX + f"/releases/{release['id']}")
-    if current.get("draft") is False:
-        release_pin(current, plan, False)
-        assets_state(api, current, plan, complete=True)
-        return {"status": "already-published-verified", "releaseId": current["id"]}
-    release_pin(current, plan, True)
-    published = api.request("PATCH", PREFIX + f"/releases/{release['id']}", body={"draft": False, "prerelease": False, "make_latest": "true"})
-    release_pin(published, plan, False)
-    assets_state(api, published, plan, complete=True)
-    tag_pin(api, required=True)
-    return {"status": "published-verified", "releaseId": published["id"]}
+    items = inventory(api)
+    for name in SPECS:
+        verify_file(items.get(staging(name)) or items[name], name, False)
+    if current_tag(api) == BEFORE:
+        # Both commits are verified against the backed-up lightweight tag.
+        integration = "f054c310c4310a0b8bfa459f8b173e0ecc1b74c7"
+        commit = api.request("GET", PREFIX + "/git/commits/" + SOURCE)
+        require([p["sha"] for p in commit["parents"]] == [integration], "Unexpected verification commit")
+        commit = api.request("GET", PREFIX + "/git/commits/" + integration)
+        require([p["sha"] for p in commit["parents"]] == [BEFORE], "Unexpected source parent")
+        updated = api.request("PATCH", PREFIX + "/git/refs/tags/" + TAG, body={"sha": SOURCE, "force": True})
+        require(updated["object"]["sha"] == SOURCE, "Tag change was not confirmed")
+    require(current_tag(api) == SOURCE, "Tag update failed")
+    for name in SPECS:
+        stage, previous = staging(name), backup(name)
+        if stage not in items:
+            continue
+        if name in items:
+            require(previous not in items, "Ambiguous previous asset")
+            rename(api, items[name], name, previous, True)
+        try:
+            rename(api, items[stage], name, name, False)
+        except Exception:
+            # If a rename failed before reaching GitHub, restore the original link.
+            fresh = inventory(api)
+            if name not in fresh and previous in fresh and stage in fresh:
+                rename(api, fresh[previous], name, name, True)
+            raise
+    page = release_state(api, plan)
+    if normalized(page["body"]) != normalized(plan.body) or page["target_commitish"] != SOURCE:
+        api.request("PATCH", RELEASE_PATH, body={"target_commitish": SOURCE, "body": plan.body})
+    items = complete(api, plan)
+    # Retire only the three exact originals already verified and archived offline.
+    for name in SPECS:
+        old = items.get(backup(name))
+        if old is not None:
+            verify_file(old, name, True)
+            api.request("DELETE", PREFIX + "/releases/assets/" + str(old["id"]))
+    require(set(complete(api, plan)) == set(SPECS), "Unexpected final attachments")
+    return {"status": "updated-verified", "releaseId": RELEASE_ID, "source": SOURCE}
 
 
 def main():

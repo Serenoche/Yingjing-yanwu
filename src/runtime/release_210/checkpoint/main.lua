@@ -104,6 +104,8 @@ local perfSceneId, perfMode
 local perfClock = os and type(os.clock) == "function" and os.clock
 local sceneServiceAfter, perfSampling
 local challenge, titleSession, pendingSettlement
+local theaterMode, theater, theaterCleanup, theaterError
+local arenaKeyInput
 local installedConfig, trainingSkillLevel, trainingSkillsApplied, trainingSkillPawnAddress
 local trainingCustomPlayer
 local trainingSkillMemory
@@ -220,6 +222,30 @@ local function closeArenaServices()
             if not ok or closed~=true then pendingServiceCleanup[#pendingServiceCleanup+1]=service end
         end
     end
+end
+local function closeTheater()
+    local old = theater or theaterCleanup
+    theater, theaterError = nil, nil
+    if not old then return end
+    local ok, restored, reason = pcall(old.close, old)
+    theaterCleanup = (not ok or restored == false) and old or nil
+    if theaterCleanup and not old.cleanupLogged then
+        old.cleanupLogged = true
+        log("[PBZTheater] 恢复拍摄现场 · " .. tostring(ok and reason or restored))
+    end
+end
+
+local function ensureTheater(pawn)
+    if not theaterMode or not privateServicesGate(pawn) then return end
+    if theater and not theater:owns(playerController, pawn) then closeTheater() end
+    if theaterCleanup or theater then return theater end
+    local ok, session = pcall(require("TheaterRuntime").new, theaterMode, playerController, pawn)
+    if ok then theater, theaterError = session, nil
+    elseif session ~= theaterError then
+        theaterError = session
+        log("[PBZTheater] 等待场地 · " .. tostring(session))
+    end
+    return theater
 end
 local function drainServiceCleanup()
     if #pendingServiceCleanup==0 or os.time()<nextServiceCleanup then return end
@@ -347,7 +373,7 @@ local function updateArenaServices(gameplay,pawn,scene,world,mapOnly)
     end
     if not arenaServices.initialized then
         arenaServices.initialized=true
-        if loadoutMemoryPath and not (challenge and challenge.palace) then
+        if loadoutMemoryPath and not theaterMode and not (challenge and challenge.palace) then
             local projected = titleSession and titleSession.barrier and titleSession.barrier.projectedLoadout
             local ok,memory,reason=pcall(function()
                 return require("ArenaLoadoutMemory").new(loadoutMemoryPath,privateServicesGate,log,projected)
@@ -355,7 +381,10 @@ local function updateArenaServices(gameplay,pawn,scene,world,mapOnly)
             if ok then arenaServices.memory=memory end
             if not ok or not memory then log("配装记忆未启用，演武继续："..tostring(ok and reason or memory))end
         end
-        local ok,economy=pcall(function()return require("ArenaEconomy").new(pawn,function()return privateServicesGate(pawn)end)end)
+        local ok,economy=pcall(function()
+            return require("ArenaEconomy").new(pawn, function() return privateServicesGate(pawn) end,
+                theaterMode and 999999 or nil)
+        end)
         if ok then arenaServices.economy=economy else log("演武意识尘埃服务未启用："..tostring(economy))end
     end
     if arenaServices.economy and realNow>=(arenaServices.nextEconomy or 0)then
@@ -478,6 +507,8 @@ local function prepareSession(system)
             loadoutMemoryPath=loadoutMemoryPath, palacePath = palacePath, palaceLoadoutPath = palaceLoadoutPath,
             onBeforeRestore=function()
                 servicesAllowed,expectedServiceSlot=false,nil
+                closeTheater()
+                theaterMode = nil
                 closeArenaServices()
                 if challenge then
                     require("ArenaLimits").close(challenge)
@@ -493,6 +524,8 @@ local function prepareSession(system)
                 skillLevel = 5 * installedConfig.defaultPlayerCycle, encounterId = defaultTarget },
             onStart = function(settings, slot)
                 settings.skillLevel = require("PlayerProfile").normalizeSkillLevel(settings.playerCycle, settings.skillLevel)
+                closeTheater()
+                theaterMode, notice = settings.theater, nil
                 closeArenaServices();servicesAllowed=true;expectedServiceSlot=slot
                 if settings.mode == "bloody-palace" and package.loaded.ShuangYueCharge then
                     package.loaded.ShuangYueCharge.restore()
@@ -510,7 +543,7 @@ local function prepareSession(system)
                 trainingSceneId = ArenaScenes.forEncounter(selectedEncounter, settings.sceneId, settings.mode).id
                 local palace = settings.mode == "bloody-palace"
                 local skillMemory
-                if not palace and loadoutMemoryPath then
+                if not palace and not theaterMode and loadoutMemoryPath then
                     local ok, result = pcall(require("ArenaLoadoutMemory").skills, loadoutMemoryPath, privateServicesGate, log)
                     if ok then skillMemory = result else log("账号技能本次未启用：" .. tostring(result)) end
                 end
@@ -522,10 +555,11 @@ local function prepareSession(system)
                         or assert(require("EncounterCatalog").resolve(settings.bossId))
                     local memoryPath, beforeLoad = loadoutMemoryPath, checkpointArenaServices
                     if settings.palacePractice or blueprint then memoryPath, beforeLoad = nil, nil end
+                    if theaterMode then memoryPath = nil end
                     challenge = require("Challenge").new(entry,
                         enemyCycle, profile, settings.playerCycle, settings.skillLevel,
                         { resetSlot = slot, cyclePrefix = installedConfig.cyclePrefix,
-                            mode = settings.mode, difficultyMode = settings.difficultyMode or 3,
+                            mode = settings.mode, theater = theaterMode, difficultyMode = settings.difficultyMode or 3,
                             customPressure = settings.customPressure, customPlayer = settings.customPlayer,
                             customProfiles = settings.customProfiles, arenaLimits = settings.arenaLimits,
                             sceneId = trainingSceneId, sceneChoice = settings.sceneChoice, musicId = settings.musicId,
@@ -534,9 +568,12 @@ local function prepareSession(system)
                             selectCheckpoint = function(targetSlot, cycle, customPlayer, skillLevel, customProfiles)
                                 return titleSession:selectCheckpoint(targetSlot, cycle, customPlayer, skillLevel, customProfiles)
                             end,
-                            onSceneChange = function(sceneId, gameplay, pawn)
-                                if titleSession then titleSession:changeArenaScene(sceneId, gameplay, pawn) end
+                            onSceneChange = function(sceneId, gameplay, pawn, theaterBoss)
+                                if titleSession then titleSession:changeArenaScene(sceneId, gameplay, pawn, theaterBoss) end
                             end })
+                    if theaterMode == "boss" then
+                        challenge.practiceHudHidden = true
+                    end
                     if palace then
                         local dream = require("DreamPalaceProfile")
                         local runPath = blueprint and require("DreamBlueprintCombat").runPath(palacePath, blueprint)
@@ -638,7 +675,7 @@ local function arenaContext(serveMenu)
     -- Unbind the world soundtrack before scene triggers or boss spawning run.
     if serveMenu and challenge then challenge:updateMusic(gameplay, pawn, gameplay:GetRealTimeSeconds(pawn)) end
     local training = not challenge and installedConfig ~= nil and titleSession ~= nil
-    local allowBell = training or (challenge ~= nil and challenge:canUseBell())
+    local allowBell = not theaterMode and (training or (challenge ~= nil and challenge:canUseBell()))
     local ready, reason
     if scene.id == "xigu" then
         local realNow = gameplay:GetRealTimeSeconds(pawn)
@@ -689,7 +726,7 @@ local function arenaContext(serveMenu)
         -- an NPC. Keep the retry path independent of bell and spawn readiness.
         local served, failure = pcall(function()
             if retry then run:retryWhileSceneWaiting(gameplay, pawn, now) end
-            if (retry and run.reloadAt) or (not bossCoverVisible
+            if run.theaterTargetMenu or (retry and run.reloadAt) or (not bossCoverVisible
                 and (not scene.runtimeModule or require(scene.runtimeModule).getBell())) then
                 run:updateMenuOnly(gameplay, system, pawn, now)
             end
@@ -698,13 +735,13 @@ local function arenaContext(serveMenu)
         lastPreparationMenuError = not served and failure or nil
         if retry and run.reloadAt then reason = run.message end
     end
-    if not ready and serveMenu and training then updateTrainingBell(gameplay, pawn, scene) end
+    if not ready and serveMenu and training and allowBell then updateTrainingBell(gameplay, pawn, scene) end
     assert(ready, reason or "训练场正在准备")
     local configured,configurationReason=updateArenaServices(gameplay,pawn,scene,activeWorld)
     if not configured and serveMenu and challenge and not bossCoverVisible then
         pcall(challenge.updateMenuOnly,challenge,gameplay,system,pawn,now)
     end
-    if not configured and serveMenu and training then updateTrainingBell(gameplay, pawn, scene) end
+    if not configured and serveMenu and training and allowBell then updateTrainingBell(gameplay, pawn, scene) end
     assert(configured,configurationReason or "等待演武配装初始化")
     return gameplay, system, pawn, now, bossClassesReady
 end
@@ -718,12 +755,20 @@ end
 
 local function report(message)
     notice = message
+    if theater and theater.kind == "mob" then theater:notify(message) end
     log(message)
 end
 
 local function selectTrainingTarget(settings)
     local mobId = settings.trainingMobId
     local mob = mobId and assert(require("TrainingTarget").resolve(mobId), "测试对象无效")
+    if theaterMode == "mob" then
+        assert(mob and mob ~= TrainingDummy.target, "请选择杂兵")
+        trainingMob = mob
+        if titleSession and titleSession.activeSettings then titleSession.activeSettings.trainingMobId = mob.id end
+        report("待召唤 · " .. mob.name)
+        return
+    end
     trainingMob = mob or nil
     if titleSession then titleSession:rememberTrainingTarget(mobId) end
     report("测试对象：" .. (trainingMob and trainingMob.name or "金面人"))
@@ -783,7 +828,18 @@ local function publish(mode, message, palace, combatHud)
         training = challenge == nil, challenge = challenge ~= nil, palace = palace, combatHud = combatHud,
     }
     if installedConfig then
-        local drawn, failure = pcall(function() require("TrainingHud").update(playerController, snapshot) end)
+        local drawn, failure = pcall(function()
+            if theater then
+                require("TrainingHud").close()
+                local realNow = theater.gameplay and theater.gameplay:GetRealTimeSeconds(playerController) or 0
+                local theaterNotice = message
+                if challenge and (mode == "ready" or mode == "combat") then theaterNotice = nil end
+                if theater.keyNoticeUntil and realNow < theater.keyNoticeUntil then theaterNotice = theater.keyNotice end
+                theater:draw(challenge, theaterNotice, snapshot)
+            else
+                require("TrainingHud").update(playerController, snapshot)
+            end
+        end)
         if not drawn and failure ~= lastHudError then log("training HUD: " .. tostring(failure)) end
         lastHudError = not drawn and failure or nil
     end
@@ -1018,6 +1074,11 @@ local function updateTargets(now, gameplay, pawn)
                     report("测试单位 #" .. target.id .. " 已死亡，位置已释放")
                 end
             elseif health and maxHealth then
+                -- A native hit reaction can restart an idle AI after spawn or a manual stop.
+                if theaterMode == "mob" and not target.running then
+                    local hasAI, ai = pcall(CombatSpawn.ai, target.actor)
+                    if hasAI and ai.bAIStarted then ai:StopAI() end
+                end
                 local engagement = target.engagement
                 if engagement and now >= (engagement.nextCheck or 0) then
                     engagement.nextCheck = now + .25
@@ -1054,8 +1115,116 @@ local function updateTargets(now, gameplay, pawn)
     end
 end
 
+local function updateTheaterTraining(gameplay, pawn, now)
+    local actors = {}
+    for index, target in ipairs(targets) do actors[index] = target.actor end
+    return theater:update(pawn, actors, now, gameplay:GetRealTimeSeconds(pawn))
+end
+
+local function theaterMobKey(key, gameplay, pawn)
+    if key == "F6" then
+        local flow = require("ArenaSetupFlow").newTheater("mob", { trainingMobId = trainingMob.id })
+        return require("TitleHome").toggleTheaterTarget(theater, gameplay, pawn, playerController, flow, selectTrainingTarget)
+    end
+    local now = gameplay:GetTimeSeconds(pawn)
+    local before = selectedId
+    updateTargets(now, gameplay, pawn)
+    if key == "F8" then
+        if #targets >= MAX_TARGETS then return false, "场上已满，请先按 F10 清除单位" end
+        local system = requiredObject("/Script/Engine.Default__KismetSystemLibrary")
+        local spawned, reason = spawnPaused(gameplay, system, pawn, now)
+        if not spawned then return false, reason end
+        return updateTheaterTraining(gameplay, pawn, now)
+    end
+    if key == "F4" and (#targets > 0 or theater.execution) then
+        local ok, reason = theater:toggleExecution()
+        log(("[PBZTheater] F4 mobs=%d applied=%s execution=%s"):format(#targets, tostring(ok), tostring(theater.execution)))
+        return ok, reason
+    end
+    if #targets == 0 then return false, "请先按 F8 召唤杂兵" end
+    if key == "F9" then
+        nextTarget()
+    elseif before ~= selectedId then
+        return false, "原目标已离场，请确认当前单位"
+    elseif key == "F5" then
+        toggleAI(gameplay, nil, pawn, now)
+    elseif key == "F10" then
+        clearSelected()
+        return updateTheaterTraining(gameplay, pawn, now)
+    end
+    return true
+end
+
+local function theaterGameplayOpen(gameplay, pawn, stoppingLoop)
+    if gameplay:IsGamePaused(pawn) then return false end
+    local library = StaticFindObject("/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary")
+    local layout = valid(library) and library:GetUILayOut(playerController)
+    -- A native QTE can draw above the HUD. Allow only the loop's stop key
+    -- there, keeping pause, modal, picker and photo input isolation intact.
+    return valid(layout) and not layout:HasModal()
+        and (stoppingLoop or not layout:HasWidgetAboveLayer({ TagName = FName("UI.Layer.Game") }, true))
+end
+
+local function readTheaterExecution()
+    if not challenge.theaterExecution or not challenge.practice or challenge.practiceMenu or challenge.theaterTargetMenu
+        or challenge.view or challenge.reloadAt or challenge.reloadRequested
+        or (challenge.status ~= "ready" and challenge.status ~= "combat") then return end
+    local combat = challenge.practice.theaterCombat
+    if not combat or not combat:hasExactExecution() or theater.photo:isBusy() then return end
+    local gameplay = theater.gameplay
+    local pawn = gameplay:GetPlayerPawn(playerController, 0)
+    if not theater:owns(playerController, pawn) or not privateServicesGate(pawn) or not theaterGameplayOpen(gameplay, pawn) then return end
+    local applied, reason = combat:readExecutionInput(playerController)
+    if applied ~= nil and reason and theater then
+        theater:notify(tostring(reason))
+        log("[PBZTheater] 处决 · " .. tostring(reason))
+    end
+end
+
+local function theaterKey(key)
+    if not theater or not theater.gameplay or not valid(playerController) then return end
+    local gameplay = theater.gameplay
+    local pawn = gameplay:GetPlayerPawn(playerController, 0)
+    if not theater:owns(playerController, pawn) or not privateServicesGate(pawn) or theater.photo:isBusy() then return end
+    if theater.theaterTargetMenu then
+        if key == "F6" then return require("TitleHome").toggleTheaterTarget(theater) end
+        return
+    end
+    if challenge and (challenge.practiceMenu or challenge.theaterTargetMenu) then
+        if (key == "F2" and challenge.practiceMenu) or (key == "F6" and challenge.theaterTargetMenu) then
+            return challenge:practiceKey(key, gameplay, pawn)
+        end
+        return
+    end
+    local stoppingLoop = key == "F4" and challenge and challenge.theaterExecution and challenge.practice
+        and challenge.practice.theaterCombat and challenge.practice.theaterCombat.opener ~= nil
+    if not theaterGameplayOpen(gameplay, pawn, stoppingLoop) then return end
+    local applied, reason
+    if key == "F3" or key == "F7" then
+        applied, reason = theater.photo:press(key, arenaKeyInput and arenaKeyInput.frameStep == true)
+        if key == "F7" and applied then require("PracticeHud").hide() end
+    elseif theaterMode == "mob" then
+        applied, reason = theaterMobKey(key, gameplay, pawn)
+    elseif theaterMode == "boss" and challenge then
+        applied, reason = challenge:practiceKey(key, gameplay, pawn)
+    end
+    if reason and theater then
+        theater:notify(tostring(reason))
+        log("[PBZTheater] " .. key .. " · " .. tostring(reason))
+    end
+    return applied
+end
+
 local function arenaKeyHandler(label, action)
     return function()
+        if theaterMode then
+            local ok, err = pcall(theaterKey, label)
+            if not ok then
+                log("[PBZTheater] " .. label .. " · " .. tostring(err))
+                if theater then pcall(theater.notify, theater, tostring(err):gsub("^.-:%d+: ", "", 1)) end
+            end
+            return
+        end
         local ready = false
         local ok, err = pcall(function()
             prepareSession(requiredObject("/Script/Engine.Default__KismetSystemLibrary"))
@@ -1093,6 +1262,10 @@ end
 
 RegisterKeyBind(Key.F2, function()
     ExecuteInGameThread(function()
+        if theaterMode then
+            if theaterMode == "boss" then arenaKeyHandler("F2")() end
+            return
+        end
         if not challenge or not require("PracticeMove").available(challenge.mode, challenge.entry) then return end
         if challenge.practiceMenu then challenge:togglePracticeMenu(); return end
         arenaKeyHandler("F2")()
@@ -1119,7 +1292,6 @@ local arenaKeys = {
 
 local modifierNames = { "LeftShift", "RightShift", "LeftControl", "RightControl", "LeftAlt", "RightAlt" }
 local modifierKeys
-local arenaKeyInput
 
 local function stopArenaKeys()
     local input = arenaKeyInput
@@ -1128,6 +1300,7 @@ local function stopArenaKeys()
 end
 
 local function currentArenaKeyMode()
+    if theaterMode then return "theater" end
     if not challenge then return "training" end
     if challenge.mode == "practice" then return "practice" end
 end
@@ -1157,12 +1330,17 @@ local function readArenaKeys(input)
     local controller = input.controller
     if playerController ~= controller or titleSession ~= input.session or challenge ~= input.run
         or (titleSession and not titleSession:allowArena()) or not valid(controller)
-        or (input.mode and currentArenaKeyMode() ~= input.mode)
+        or (input.mode and currentArenaKeyMode() ~= input.mode) or input.theaterMode ~= theaterMode
         or streamingKeyAvailable() ~= input.streaming then
         stopArenaKeys()
         return
     end
 
+    if theater and input.frameStep then
+        local ok, reason = pcall(theater.photo.readInput, theater.photo)
+        if not ok and reason ~= input.photoInputError then log("[PBZTheater] 拍照输入 · " .. tostring(reason)) end
+        input.photoInputError = not ok and reason or nil
+    end
     for _, key in ipairs(input.keys) do
         if arenaKeyInput ~= input then return end
         local ok, down = pcall(keyDown, controller, key.value)
@@ -1180,6 +1358,11 @@ local function readArenaKeys(input)
             key.error, key.armed = down, false
         end
     end
+    if arenaKeyInput == input and theaterMode == "boss" and theater and challenge then
+        local ok, reason = pcall(readTheaterExecution)
+        if not ok and reason ~= input.executionInputError then log("[PBZTheater] 处决输入 · " .. tostring(reason)) end
+        input.executionInputError = not ok and reason or nil
+    end
 end
 
 local function scheduleArenaKeys(input)
@@ -1188,6 +1371,7 @@ local function scheduleArenaKeys(input)
     local ok, handle
     if EngineTickAvailable and type(LoopInGameThreadAfterFrames) == "function" then
         ok, handle = pcall(LoopInGameThreadAfterFrames, 1, tick)
+        input.frameStep = ok and type(handle) == "number" and handle > 0
     end
     if not ok or type(handle) ~= "number" or handle <= 0 then
         ok, handle = pcall(LoopInGameThreadWithDelay, 4, tick)
@@ -1206,7 +1390,7 @@ local function syncArenaKeys(ready)
 
     local input = arenaKeyInput
     if input and input.controller == playerController and input.session == titleSession and input.run == challenge
-        and input.mode == mode and input.streaming == streaming then
+        and input.mode == mode and input.theaterMode == theaterMode and input.streaming == streaming then
         if not input.handle then readArenaKeys(input) end
         return
     end
@@ -1221,7 +1405,16 @@ local function syncArenaKeys(ready)
         local key = require("PracticeHud").toggleKey
         add(key, arenaKeyHandler(key))
     end
-    if mode then
+    if mode == "theater" then
+        add("F3", arenaKeyHandler("F3"))
+        add("F7", arenaKeyHandler("F7"))
+        if theaterMode ~= "moves" then
+            for _, key in ipairs({ "F4", "F5", "F6" }) do add(key, arenaKeyHandler(key)) end
+        end
+        if theaterMode == "mob" then
+            for _, key in ipairs({ "F8", "F9", "F10" }) do add(key, arenaKeyHandler(key)) end
+        end
+    elseif mode then
         for _, key in ipairs(arenaKeys) do
             if mode == "training" or not key.trainingOnly then
                 add(key.name, arenaKeyHandler(key.name, key.action))
@@ -1229,7 +1422,7 @@ local function syncArenaKeys(ready)
         end
     end
     input = { controller = playerController, session = titleSession, run = challenge,
-        mode = mode, streaming = streaming, keys = keys }
+        mode = mode, theaterMode = theaterMode, streaming = streaming, keys = keys }
     arenaKeyInput = input
     -- Arm each key after it is released in this session.
     readArenaKeys(input)
@@ -1334,6 +1527,7 @@ local function installServiceLoadGuards()
         -- Disable the live guard before touching any native/cache boundary.
         if privateServiceScope then privateServiceScope.active=false end
         if serviceLoadDepth==0 then
+            closeTheater()
             local ticket=expectedServiceSlot;expectedServiceSlot=nil
             sealedServicesStarted=true -- a real load must use its explicit private-slot ticket
             servicesAllowed=false
@@ -1357,6 +1551,7 @@ local function installServiceLoadGuards()
     end
     servicesHooksReady=true
     local function beforeExit()
+        closeTheater()
         closeCombatHud("game exit")
         local home = package.loaded.TitleHome
         if home then home.stopPalaceInput("game exit") end
@@ -1377,6 +1572,7 @@ installServiceLoadGuards()
 
 local outsideCleanupPhase, outsideCleanupRun, retryStreamingReset
 RegisterLoadMapPreHook(function()
+    closeTheater()
     ArenaItems.reset()
     stopArenaKeys()
     local home = package.loaded.TitleHome
@@ -1481,6 +1677,24 @@ local function updateStatusHud(gameplay,pawn,now)
 end
 local function service()
     drainServiceCleanup()
+    if theaterCleanup then closeTheater() end
+    if theater then
+        if not titleSession or not titleSession:allowArena() then closeTheater()
+        else
+            local ok, busy = pcall(theater.photo.service, theater.photo)
+            if not ok then
+                log("[PBZTheater] 拍照状态 · " .. tostring(busy))
+                closeTheater()
+            elseif busy then
+                require("PracticeHud").hide()
+                if statusHudActive then closeStatusHud() end
+                return
+            elseif theater.theaterTargetMenu then
+                require("TitleHome").updateTheaterTarget(theater)
+                return
+            end
+        end
+    end
     if challenge and challenge.retryPreload then require("RetryPreload").expire(challenge) end
     if probeAtBoot or titleSession then
         local ok, failure = pcall(function()
@@ -1573,6 +1787,7 @@ local function service()
     end
     local ready, gameplay, system, pawn, now, bossClassesReady = pcall(arenaContext, true)
     if not ready then
+        closeTheater()
         syncArenaKeys(false)
         closeCombatHud("arena unavailable")
         closeStatusHud()
@@ -1595,6 +1810,8 @@ local function service()
             return
         end
     end
+    local theaterReady = ensureTheater(pawn)
+    if theaterReady then theaterReady.gameplay = gameplay end
     syncArenaKeys(true)
     if installedConfig and not challenge then
         local configured, failure = pcall(function()
@@ -1640,6 +1857,11 @@ local function service()
         if not bossClassesReady then return end
         local run = challenge
         local ok, err = pcall(run.tick, run, gameplay, system, pawn, now)
+        if ok and theater and run.theater then
+            local updated, failure = pcall(theater.update, theater, pawn, {}, now, gameplay:GetRealTimeSeconds(pawn))
+            if not updated and failure ~= theaterError then log("[PBZTheater] 补给 · " .. tostring(failure)) end
+            theaterError = not updated and failure or nil
+        end
         if bossEntry and (not ok or challenge ~= run or run.status == "error" or run.reloadRequested) then
             closeBossEntry()
         elseif bossEntry and #run.bosses == bossEntry.targetCount and valid(run.boss) then
@@ -1685,12 +1907,18 @@ local function service()
         publish(run.status, run.message, palace and palace:hud(run, now), palace and palace.arenaEntered == true)
         return
     end
-    if installedConfig and updateTrainingBell(gameplay, pawn, ArenaScenes.get(trainingSceneId)) then
+    if installedConfig and not theaterMode and updateTrainingBell(gameplay, pawn, ArenaScenes.get(trainingSceneId)) then
         publish("ready")
         return
     end
-    if installedConfig then prepareTrainingTarget(gameplay, pawn) end
+    if installedConfig and theaterMode ~= "moves" then prepareTrainingTarget(gameplay, pawn) end
     local ok, err = pcall(updateTargets, now, gameplay, pawn)
+    if ok and theater then
+        local called, ready, reason = pcall(updateTheaterTraining, gameplay, pawn, now)
+        local failure = (not called and ready) or (ready == false and reason) or nil
+        if failure and failure ~= theaterError then log("[PBZTheater] 演员 · " .. tostring(failure)) end
+        theaterError = failure
+    end
     updateStatusHud(gameplay,pawn,now)
     if not ok then
         if err ~= lastTickError then log("maintenance: " .. tostring(err)) end
@@ -1734,4 +1962,5 @@ local function runServiceLoop()
 end
 
 LoopInGameThreadWithDelay(serviceInterval, runServiceLoop)
+log("[PBZTheater] Ready")
 log("Old-house arena Lua loaded.")

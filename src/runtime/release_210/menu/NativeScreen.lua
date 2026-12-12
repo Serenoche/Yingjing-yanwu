@@ -17,6 +17,7 @@ local MODE_TITLES = {
     ["练习模式"] = "MenuTitlePractice.png",
     ["挑战模式"] = "MenuTitleChallenge.png",
     ["浊梦"] = "MenuTitleDream.png",
+    ["剧院"] = "MenuTitleTheater.png",
     ["MOD 与功能"] = "MenuTitleModFeatures.png",
     ["影境演武"] = "MenuTitleArena.png",
 }

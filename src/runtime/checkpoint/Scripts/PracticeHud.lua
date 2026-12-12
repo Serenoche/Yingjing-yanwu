@@ -97,6 +97,46 @@ function Hud.update(controller,state,target)
             slot:SetPadding({Left=0,Top=88,Right=20,Bottom=20})
         end
     end
+    local theater = state.theater
+    if theater then
+        local mode = ({ moves = "招式演示", mob = "杂兵演示", boss = "首领演示" })[theater.kind]
+        local selected = type(theater.move) == "table" and theater.move.name or theater.move
+        local lines = {
+            Locale.text("剧院") .. " · " .. Locale.text(mode),
+            Locale.text("F3 切速") .. " · " .. Locale.text(theater.speed or "战斗速度 1×"),
+            Locale.text(theater.photoReady and "F7 拍照 · P 推进" or "F7 重试拍照"),
+            theater.kind ~= "moves" and (Locale.text("F4 处决") .. " · " .. Locale.text(theater.execution and "开启" or "关闭")) or "",
+            theater.kind == "boss" and Locale.text("F2 选招 · F5 播放") or "",
+            theater.kind == "boss" and Locale.text("F6 更换首领") or "",
+            Locale.text(theater.notice or selected or ""),
+        }
+        if theater.interactionHint then
+            lines[4] = Locale.text("F4 互动处决 · 循环中")
+            lines[5] = Locale.text(theater.interactionHint)
+        elseif theater.exactExecution then
+            lines[4] = lines[4] .. " · " .. Locale.text("近身按处决键")
+        elseif theater.kind == "mob" then
+            local unit = theater.target
+            local ai = unit and (unit.engaging and "接战中" or unit.ai and "开启" or "关闭") or "—"
+            local currentUnit = unit and ("#%d  %s"):format(unit.id, Locale.text(unit.name)) or Locale.text("未选择目标")
+            lines[1] = lines[1] .. ("  %d/%d"):format(theater.count, theater.limit)
+            lines[4] = lines[4] .. "    F5 AI · " .. Locale.text(ai)
+            lines[5] = Locale.text("F6 选杂兵 · F8 召唤") .. "\n" .. Locale.format("待召唤 · %s", Locale.text(theater.pending))
+            lines[6] = Locale.text("F9 切换单位 · F10 清除") .. "\n" .. currentUnit
+        end
+        for index, line in ipairs(lines) do
+            current.labels[index]:SetText(FText(line))
+            current.labels[index]:SetVisibility(line ~= "" and 3 or 1)
+        end
+        current.theater = true
+        current.panel:SetVisibility(3)
+        current.covered = false
+        return true
+    end
+    if current.theater then
+        for index = 1, 6 do current.labels[index]:SetVisibility(3) end
+        current.theater = nil
+    end
     local function value(name) return Locale.text(state[name] and "开启" or "关闭") end
     local protection=({off="关闭",no_damage="无伤模式",invulnerable="无敌模式"})[state.damageMode or (state.invulnerable and "invulnerable" or "off")] or "关闭"
     local lines = {

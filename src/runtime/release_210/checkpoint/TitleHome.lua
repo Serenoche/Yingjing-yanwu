@@ -99,13 +99,6 @@ local function feedback(kind, ...)
     end
 end
 
-local function restoreHomeSound(session)
-    for _, item in ipairs(session.homeSound or {}) do
-        if valid(item.button) then item.button.bCanPlaySound = item.enabled end
-    end
-    session.homeSound = nil
-end
-
 local function activateHomeEntry(session)
     local index = session.homeIndex or 1
     feedback("click", session.modal, session.homeEntries[index].button.widget)
@@ -114,49 +107,34 @@ end
 
 local HOME_CARD_MODES = { "test", "practice", "challenge" }
 local function updateIllustration(session, index)
+    if session.page.theater or (session.page.home and session.page.railLabels[index] == "剧院") then index = "theater" end
     if session.illustrationIndex == index then return end
     session.illustrationIndex = index
-    if session.palacePath then
+    if session.palacePath and index ~= "theater" then
         session.illustration = require("DreamPalaceUI").illustration(session.palaceScreen,
             session.illustrationLayer, session.illustration, index)
     else
-        local texture, meta = Art.home(session.modal, HOME_CARD_MODES[index])
+        local texture, meta
+        if index == "theater" then
+            texture, meta = Art.arenaBackground(session.modal, "theater")
+            if not valid(texture) then
+                logUI("剧院背景图载入失败 " .. tostring(meta and meta.reason))
+                texture, meta = Art.home(session.modal, "practice")
+            end
+        else
+            texture, meta = Art.home(session.modal, HOME_CARD_MODES[index])
+        end
         session.illustration = session.palaceScreen:modeBackground(texture, meta, session.illustrationLayer, session.illustration)
     end
 end
 
 local function updateHomeSelection(session, focused, hovered, mouse, hoverChanged)
-    if session.homeEntries then
-        updateIllustration(session, session.homeIndex)
-        for index, entry in ipairs(session.homeEntries) do
-            local active = session.homeIndex == index
-            local selected = active and (focused or hovered == index)
-            if mouse and not hovered then selected = not hoverChanged and entry.button.selected end
-            entry.button:setSelected(selected)
-        end
-        return
-    end
-    local skin = session.screen
-    if not skin or not session.homeCards then return end
-    local gamepad = valid(session.homeInput) and session.homeInput:GetCurrentInputType() == 1
-    local focused, hovered
-    for index, card in ipairs(session.homeCards) do
-        local native = session.buttons[index]
-        if native:HasUserFocus(session.controller) or native:HasUserFocusedDescendants(session.controller) then focused = index end
-        if card.button:IsHovered() then hovered = index end
-    end
-    if gamepad and focused and focused ~= session.homeLastFocused then
-        feedback("navigate", session.controller, session.modal)
-    end
-    if focused then session.homeLastFocused = focused end
-    local selected = gamepad and focused or hovered
-    skin.selectedButton = selected
-    for index, card in ipairs(session.homeCards) do
-        local active = selected == index
-        if card.image then card.image:SetRenderOpacity(active and 1 or .68) end
-        card.caption:OverrideTextColor({ SpecifiedColor = {
-            R = active and 1 or .76, G = active and .79 or .73, B = active and .43 or .65, A = 1 }, ColorUseRule = 0 })
-        for _, line in ipairs(card.lines) do line:SetRenderOpacity(active and 1 or 0) end
+    updateIllustration(session, session.homeIndex)
+    for index, entry in ipairs(session.homeEntries) do
+        local active = session.homeIndex == index
+        local selected = active and (focused or hovered == index)
+        if mouse and not hovered then selected = not hoverChanged and entry.button.selected end
+        entry.button:setSelected(selected)
     end
 end
 
@@ -307,11 +285,9 @@ local function applyPage(session)
     closeModFeatures(session)
     if session.palaceView then session.palaceView:close(); session.palaceView = nil end
     clearHomeLayer(session)
-    restoreHomeSound(session)
-    session.homeCards, session.homeInput = nil, nil
-    session.homeEntries = nil
+    session.homeEntries, session.homeInput = nil, nil
     if session.screen then session.screen:close(); session.screen = nil end
-    local palacePage = page.mount ~= nil or (page.home and session.palacePath)
+    local palacePage = page.mount ~= nil or page.railLabels ~= nil
     if not palacePage then closePalaceScreen(session) end
     session.title:SetText(Locale.ftext(page.title))
     session.description:SetText(Locale.ftext(page.body))
@@ -337,70 +313,30 @@ local function applyPage(session)
         local skin = palaceScreen(session)
         updateIllustration(session, session.homeIndex)
         session.palaceView = page.mount(skin)
-    elseif page.home then
-        local skin
-        if session.palacePath then skin = palaceScreen(session)
-        else
-            skin = Screen.open(session.modal, session.controller, { title = "影境演武" })
-            session.screen = skin
-        end
-        session.homeCards, session.homeSound, session.homeLastFocused = {}, {}, page.focus or 1
+    elseif page.railLabels then
+        local skin, ui = palaceScreen(session), require("DreamPalaceUI")
         session.homeLastHovered = nil
         session.homeInput = checked(required(SUBSYSTEMS):
             GetLocalPlayerSubsystem(session.modal, required(COMMON_INPUT)), "首页输入模式不可用")
-        session.homeDirectionHeld, session.homeConfirmHeld = true, true
-        if session.palacePath then
-            local ui = require("DreamPalaceUI")
-            local labels = { "测试场", "练习模式", "挑战模式", require("DreamPalaceProfile").name }
-            session.homeIndex = session.homeIndex or 1
-            session.homeEntries = {}
-            local layer = skin:panel(0, 0, 1920, 1080)
-            session.homeLayer = layer
-            ui.heading(skin, page.title, layer)
-            for index, label in ipairs(labels) do
-                local function action()
-                    session.homeIndex = index
-                    page.modeActions[index]()
-                end
-                local x, y, width, height = ui.railPosition(index)
-                local button = ui.button(skin, label, x, y, width, height, action, layer, false, true)
-                session.homeEntries[index] = { button = button }
+        session.homeDirectionHeld, session.homeConfirmHeld, session.modFeaturesHeld = true, true, true
+        session.homeIndex = session.homeIndex or 1
+        session.homeEntries = {}
+        local layer = skin:panel(0, 0, 1920, 1080)
+        session.homeLayer = layer
+        ui.heading(skin, page.title, layer)
+        for index, label in ipairs(page.railLabels) do
+            local function selectEntry()
+                session.homeIndex = index
+                page.modeActions[index]()
             end
-            local openFeatures = session.preferences and function() openModFeatures(session) end
-            session.modFeaturesHeld = true
-            ui.footer(skin, layer, openFeatures and "MOD 与功能", openFeatures, nil, true, Home.close)
-            updateHomeSelection(session, true)
-            logUI("page=home")
-            return
+            local x, y, width, height = ui.railPosition(index)
+            local button = ui.button(skin, label, x, y, width, height, selectEntry, layer, false, true)
+            session.homeEntries[index] = { button = button }
         end
-        for index, id in ipairs(HOME_CARD_MODES) do
-            local x = 80 + (index - 1) * 590
-            local texture, meta = Art.home(session.modal, id)
-            local art = skin:backgroundImage(texture, meta, x + 12, 202, 546, 626)
-            skin:shade(x, 700, 570, 140, .65)
-            local button = skin:button(page.labels[index], x, 190, 570, 650, page.actions[index])
-            -- Artwork and label remain distinct layers so the click rectangle
-            -- is the whole third, not just the caption.
-            local caption = skin:textScaled(page.labels[index], x + 55, 730, 460, 100, 2.1, true)
-            caption:SetJustification(1)
-            skin.buttons[index].caption:SetRenderOpacity(0)
-            skin.buttons[index].caption = caption
-            local lines = {
-                skin:shade(x, 190, 570, 3, 1), skin:shade(x, 837, 570, 3, 1),
-                skin:shade(x, 190, 3, 650, 1), skin:shade(x + 567, 190, 3, 650, 1),
-            }
-            for _, line in ipairs(lines) do
-                line:SetBrushColor({ R = .91, G = .72, B = .34, A = 1 })
-                line.Slot:SetZOrder(21)
-            end
-            session.homeCards[index] = { button = button, image = art and art.frame, caption = caption, lines = lines }
-            local native = session.buttons[index]
-            assert(type(native.bCanPlaySound) == "boolean", "首页原生按钮没有声音开关")
-            session.homeSound[index] = { button = native, enabled = native.bCanPlaySound }
-            feedback("configureArrow", native)
-        end
-        skin:button("返回", 820, 950, 280, 70, Home.close)
-        updateHomeSelection(session)
+        local features = page.home and session.preferences and function() openModFeatures(session) end
+        ui.footer(skin, layer, features and "MOD 与功能", features, nil, true, page.back)
+        updateHomeSelection(session, true)
+        logUI(page.home and "page=home" or "page=theater")
     end
 end
 
@@ -462,9 +398,7 @@ local function detach(session)
     if session.tapZoneVisibility and valid(session.tapZone) then session.tapZone:SetVisibility(session.tapZoneVisibility) end
     session.tapZone, session.tapZoneVisibility = nil, nil
     if session.screen then session.screen:close(); session.screen = nil end
-    restoreHomeSound(session)
-    session.homeCards, session.homeInput = nil, nil
-    session.homeEntries = nil
+    session.homeEntries, session.homeInput = nil, nil
     local active = valid(session.modal) and session.modal:IsActivated()
     for index, button in ipairs(session.buttons) do
         if active and valid(button) then
@@ -707,7 +641,7 @@ end
 
 local function mountArenaSetup(session, flow, enter, leave, targetOnly, confirmLabel)
     session.page = {
-        title = "", body = "", labels = { "", "", "" }, focus = 1, arenaSetup = true,
+        title = "", body = "", labels = { "", "", "" }, focus = 1, arenaSetup = true, theater = flow.theater,
         actions = { function()
             if session.palaceView then session.palaceView:confirmNative() end
         end },
@@ -1061,22 +995,9 @@ openModFeatures = function(session)
     logUI("page=mod-features")
 end
 
-showHome = function(session)
-    local actions = {
-        function() showArenaSetup(session, "training") end,
-        function() showArenaSetup(session, "practice") end,
-        function() showArenaSetup(session, "challenge") end,
-    }
-    if not session.palacePath then
-        page(session, "影境演武", "", { "测试场", "练习模式", "挑战模式" }, actions, Home.close, 1, true)
-        return
-    end
-    actions[4] = function()
-        local function enter() showPalace(session) end
-        if not showFirstEntry(session, "dream", enter, function() showHome(session) end) then enter() end
-    end
-    session.page = { title = "影境演武", body = "", labels = { "", "", "" }, home = true, focus = 1,
-        back = Home.close, modeActions = actions,
+local function showRail(session, title, labels, actions, back, home)
+    session.page = { title = title, body = "", labels = { "", "", "" }, focus = 1, home = home,
+        theater = not home, railLabels = labels, modeActions = actions, back = back,
         actions = { function()
             if not session.homeConfirmHeld then
                 session.homeConfirmHeld = true
@@ -1085,6 +1006,41 @@ showHome = function(session)
         end },
     }
     applyPage(session)
+end
+
+local function showTheater(session, selected)
+    local flow = require("ArenaSetupFlow")
+    local labels, actions = {}, {}
+    for index, branch in ipairs(flow.theaterBranches) do
+        labels[index] = branch.name
+        actions[index] = function()
+            mountArenaSetup(session, flow.newTheater(branch.id), function(chosen) finish(session, chosen) end,
+                function() showTheater(session, index) end)
+        end
+    end
+    session.homeIndex = selected or 1
+    showRail(session, "剧院", labels, actions, function()
+        session.homeIndex = session.palacePath and 5 or 4
+        showHome(session)
+    end)
+end
+
+showHome = function(session)
+    local labels = { "测试场", "练习模式", "挑战模式" }
+    local actions = {
+        function() showArenaSetup(session, "training") end,
+        function() showArenaSetup(session, "practice") end,
+        function() showArenaSetup(session, "challenge") end,
+    }
+    if session.palacePath then
+        labels[#labels + 1] = require("DreamPalaceProfile").name
+        actions[#actions + 1] = function()
+            local function enter() showPalace(session) end
+            if not showFirstEntry(session, "dream", enter, function() showHome(session) end) then enter() end
+        end
+    end
+    labels[#labels + 1], actions[#actions + 1] = "剧院", function() showTheater(session) end
+    showRail(session, "影境演武", labels, actions, Home.close, true)
 end
 
 local function openPage(session, show)
@@ -1171,6 +1127,70 @@ function Home.openTrainingTarget(pawn, controller, mobId, onChange)
     end, true)
 end
 
+function Home.closeTheaterTarget(owner)
+    local menu = owner.theaterTargetMenu
+    if not menu then return end
+    owner.theaterTargetMenu = nil
+    if current and current == menu.session then pcall(Home.close) end
+    if valid(menu.controller) and valid(menu.gameplay) then
+        local world = menu.controller:GetWorld()
+        if valid(world) and world:GetAddress() == menu.world then
+            pcall(menu.gameplay.SetGamePaused, menu.gameplay, menu.controller, false)
+        end
+    end
+end
+
+function Home.toggleTheaterTarget(owner, gameplay, pawn, controller, flow, onChange)
+    local menu = owner.theaterTargetMenu
+    if menu then
+        -- Let the native modal attach before closing it on a rapid second press.
+        if current and current == menu.session and not valid(current.modal) then
+            current.closeRequested = true
+        else
+            Home.closeTheaterTarget(owner)
+        end
+        return true
+    end
+    if current or gameplay:IsGamePaused(pawn) then return false end
+    local world = valid(controller) and controller:GetWorld()
+    if not valid(world) then return false end
+    local library = StaticFindObject("/Script/ProjectPBZ.Default__PBZBlueprintFunctionLibrary")
+    local layout = valid(library) and library:GetUILayOut(controller)
+    if not valid(layout) or layout:HasModal() or layout:HasWidgetAboveLayer({ TagName = FName("UI.Layer.Game") }, true) then
+        return false
+    end
+    menu = { gameplay = gameplay, controller = controller, world = world:GetAddress() }
+    if gameplay:SetGamePaused(controller, true) ~= true then return false, "无法暂停剧院" end
+    owner.theaterTargetMenu = menu
+    local opened, result = pcall(openArenaSetupInWorld, pawn, controller, flow, function(chosen)
+        if owner.theaterTargetMenu == menu then menu.chosen = chosen end
+    end, true)
+    if not opened or not result then
+        Home.closeTheaterTarget(owner)
+        return false, tostring(result)
+    end
+    menu.session, menu.onChange = current, onChange
+    require("PracticeHud").hide()
+    return true
+end
+
+function Home.updateTheaterTarget(owner)
+    local menu = owner.theaterTargetMenu
+    if not menu then return false end
+    local ok, failure = true
+    if current == menu.session then ok, failure = pcall(Home.update, menu.gameplay) end
+    if not ok or current ~= menu.session then
+        -- Complete CommonUI teardown and release this world's pause before a reload.
+        Home.closeTheaterTarget(owner)
+        if not ok then
+            print("[PBZTheater] 选择目标失败 " .. tostring(failure) .. "\n")
+        elseif menu.chosen then
+            menu.onChange(menu.chosen)
+        end
+    end
+    return true
+end
+
 function Home.openPracticeMoves(pawn, controller, owner, data, choose)
     Locale.refresh(true)
     local world = checked(require("SceneArena").runtimeWorld(pawn), "招式练习场景未就绪")
@@ -1181,10 +1201,10 @@ function Home.openPracticeMoves(pawn, controller, owner, data, choose)
     local function leave() Home.closePracticeMoves(owner) end
     return openPage(session, function()
         session.page = { title = "", body = "", labels = { "", "" }, actions = {}, focus = 1,
-            back = leave, mount = function(screen)
+            back = leave, theater = data.theater, mount = function(screen)
                 return require("PracticeMoveUI").open(session, screen, data,
                     function(move)
-                        if current == session and not session.starting and not session.practiceCloseRequested then
+                        if current == session and not session.starting and not session.closeRequested then
                             finish(session, { move = move })
                         end
                     end, leave)
@@ -1203,7 +1223,7 @@ end
 function Home.requestPracticeMoveClose(owner)
     if not Home.isPracticeMoveOpen(owner) then return true end
     if valid(current.modal) then Home.close(); return true end
-    current.practiceCloseRequested = true
+    current.closeRequested = true
     return false
 end
 
@@ -1299,9 +1319,6 @@ function Home.update(gameplay)
         elseif session.pending then
             local action = session.pending
             session.pending = nil
-            if action.home and session.page and session.page.home and not session.palacePath then
-                feedback("click", session.modal, session.buttons[action.index])
-            end
             if session.page.confirmationSound or (session.dialog and session.dialog.confirmOnly) then
                 feedback("confirmationClick", session.controller, session.modal, action.index ~= 1)
             end
@@ -1313,7 +1330,7 @@ function Home.update(gameplay)
             attachIfReady(session)
         end
         if current ~= session or session.starting or not valid(session.modal) then return end
-        if session.practiceCloseRequested then Home.close(); return end
+        if session.closeRequested then Home.close(); return end
         local wasBackHeld = session.backHeld
         if session.router then session.backHeld = require("DreamPalaceUI").backHeld(session.router) end
         local backPressed = session.backHeld and not wasBackHeld
@@ -1326,7 +1343,7 @@ function Home.update(gameplay)
                 if session.page.confirmationSound then feedback("confirmationClick", session.controller, session.modal, true) end
                 session.page.back()
             elseif session.palaceView then session.palaceView:back()
-            elseif session.page.home then Home.close() end
+            elseif session.page.railLabels then session.page.back() end
             return
         elseif session.modFeatures then
             session.modFeatures:update()
@@ -1340,13 +1357,12 @@ function Home.update(gameplay)
         end
         if session.screen and not session.starting then
             session.screen:update()
-            if session.page.home then updateHomeSelection(session) end
         end
         if session.homeEntries then
-            local screen = session.palaceScreen
-            local hovered, mouse = require("DreamPalaceUI").pointer(screen, session.homeInput, session.homeEntries)
+            local screen, entries = session.palaceScreen, session.homeEntries
+            local hovered, mouse = require("DreamPalaceUI").pointer(screen, session.homeInput, entries)
             screen:update(mouse)
-            if current ~= session or session.palaceScreen ~= screen or not session.homeEntries
+            if current ~= session or session.palaceScreen ~= screen or session.homeEntries ~= entries
                 or session.dialog or session.modFeatures then return end
             local focused = session.modal:HasUserFocus(session.controller)
                 or session.modal:HasUserFocusedDescendants(session.controller)
@@ -1365,7 +1381,7 @@ function Home.update(gameplay)
             local features = held("F") or held("Gamepad_FaceButton_Top")
             local openFeatures = features and not session.modFeaturesHeld
             session.modFeaturesHeld = features
-            if session.preferences and openFeatures then openModFeatures(session); return end
+            if session.page.home and session.preferences and openFeatures then openModFeatures(session); return end
             if (up or down) and not session.homeDirectionHeld then
                 session.homeIndex = (session.homeIndex + (up and -1 or 1) - 1) % #session.homeEntries + 1
                 feedback("menuSelect", session.controller, session.modal)

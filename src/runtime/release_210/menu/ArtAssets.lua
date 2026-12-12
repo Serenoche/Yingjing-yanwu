@@ -12,6 +12,7 @@ local SUBSYSTEMS = "/Script/Engine.Default__SubsystemBlueprintLibrary"
 local BACKPACK = "/Script/ProjectPBZ.PBZBackPackSubsystem"
 local BACKPACK_CDO = "/Script/ProjectPBZ.Default__PBZBackPackSubsystem"
 local ARENA_BACKGROUNDS = {
+    theater = { file = "arena-background-theater.png", width = 1591, height = 898 },
     music = { file = "arena-background-music.png", width = 1588, height = 882 },
     scene = { file = "arena-background-scene.png", width = 1586, height = 895 },
     target = { file = "arena-background-target.png", width = 1599, height = 898 },

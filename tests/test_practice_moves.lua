@@ -305,10 +305,70 @@ assert(afterEnd:update(80.9, true) == "冷却中")
 assert(afterEnd:update(81, true) == "正在出招")
 afterEnd:close()
 
+-- A theater performance keeps a native multi-part attack until recovery and
+-- releases its spec, cooldown and lock. Further updates cannot recast it.
+local once = {}
+for key, value in pairs(tree) do once[key] = value end
+once.theaterOnce = true
+local beforeTheater = #asc.casts
+skillInstance.active, skillInstance.Cooldown = false, tree.cooldown
+local performance = Move.open(once, boss, pawn)
+assert(performance:update(100, true) == "正在出招")
+assert(performance:update(100.1, true) == "正在出招")
+skillInstance.active, asc.busy = false, true
+assert(performance:update(105, true) == "正在出招")
+asc.busy = false
+assert(performance:update(106, true) == "演出完成" and performance.closed)
+assert(performance:update(130, true) == "演出完成" and #asc.casts == beforeTheater + 1)
+assert(blackboard.target == otherTarget and targeting.lock.Component == previous.Component)
+assert(skillInstance.Cooldown == tree.cooldown and not asc.specs[performance.spec.Handle])
+
 local restricted = Practice.new(pawn, nil, nil, true)
 assert(restricted:update(pawn, {}, false, 30) and restricted:getState().damageMode == "off")
 restricted:close()
 local carried = Practice.new(pawn, nil, { damageMode = "off", enemyRegen = false })
 assert(carried:update(pawn, {}, false, 30) and not carried:getState().enemyRegen and carried:getState().damageMode == "off")
 carried:close()
+
+-- Interactive theater moves run on the real drill with ordinary AI off.
+-- A missed prompt leads to another cast. A live native execution owns the
+-- actors, and switching F4 off while casting lets the last shot finish.
+function boss:GetClass() return object({ GetFName = function() return FName("BP_Monster_GuiChai_Red_P2_C") end }) end
+local opener = assert(require("TheaterExecution").resolve(boss))
+local actorState = { guard = { pawnAddress = boss:GetAddress() }, opener = opener }
+local combat = { update = function() return true end, close = function() end, special = actorState, opener = opener }
+local theater = Practice.new(pawn, nil, { ai = false, damageMode = "off", enemyRegen = false })
+theater.theaterCombat = combat
+local function tick(now) assert(theater:update(pawn, { boss }, false, now)) end
+local priorCasts, priorStarts, priorEngages = #asc.casts, starts, engagements
+skillInstance.active, ai.bAIStarted, boss.distance = false, true, 2000
+tick(200)
+assert(controller.approaching and not ai.bAIStarted)
+combat.opener = nil
+tick(201)
+assert(not controller.approaching and #asc.casts == priorCasts)
+combat.opener, boss.distance = opener, 300
+tick(202)
+tick(202.1)
+assert(actorState.inFlight and #asc.casts == priorCasts + 1 and asc.casts[#asc.casts] == opener.id)
+skillInstance.active = false
+tick(210)
+tick(210.4)
+assert(not actorState.inFlight and #asc.casts == priorCasts + 1)
+tick(211)
+tick(211.1)
+assert(#asc.casts == priorCasts + 2 and asc.casts[#asc.casts] == opener.id)
+skillInstance.active, actorState.playing = false, true
+tick(213)
+tick(220)
+assert(#asc.casts == priorCasts + 2)
+combat.opener, actorState.playing, skillInstance.active = nil, false, true
+tick(221)
+assert(theater.moveStatus == "等待收招")
+skillInstance.active = false
+tick(222)
+tick(250)
+assert(not actorState.inFlight and not theater.enemies[boss].move and not ai.bAIStarted and #asc.casts == priorCasts + 2)
+assert(starts == priorStarts and engagements == priorEngages and not theater.state.ai)
+theater:close()
 print("Practice move scope, real catalog, 3 s cooldown, move replacement, AI resume, native locks and subtree target passed.")
