@@ -226,7 +226,7 @@ function Palace:creditDefense(challenge, kind, gameTime, realTime, color, route,
     end
     if self.practiceFloor then return self.mingzhuMoYuan ~= nil end
     local category = (color == "red" or color == "blue") and "precision" or kind
-    local reward = Timer.queueReward(self.rewards, category, realTime)
+    local reward = Timer.queueReward(self.rewards, category, realTime, Mingzhu.isActive(self))
     self.rewardMilliseconds, self.combatBonus = self.rewardMilliseconds + reward, self.combatBonus + reward
     log(("countdown reward=%s attack=%s route=%s via=%s floor=%d amountMs=%d remainingMs=%d")
         :format(kind, color, route, evidence, self.floor, reward, self:remaining(challenge, gameTime)))
@@ -413,6 +413,7 @@ function Palace:readCheckpoint()
 end
 
 local function setOpponent(self, challenge)
+    self.qiShuDamaged = nil
     challenge.entry, challenge.enemyCycle = self:floorEntry(self.floor)
     local preload = self.openingPreload
     self.openingPreload = nil
@@ -475,7 +476,7 @@ end
 
 function Palace:exitProgress()
     if not self.arenaEntered or self.practiceFloor or self.testRange or self.state == "result" then return end
-    if self.mingzhuStation and not self.playerDied and self.ownsArena() then
+    if self.mingzhuStation and not self.pendingDeath and self.ownsArena() then
         local ok, saved = pcall(Station.save, self, self.pawn)
         if not ok or not saved then return false, self.checkpointFloor, true end
     end
@@ -757,6 +758,7 @@ function Palace:onStageReady(challenge)
     if self.mingzhuMoYuan then self.mingzhuMoYuan:close(); self.mingzhuMoYuan = nil end
     self.mingzhuCombatNotice, self.recoveryNotice = nil, nil
     local mingzhu = Mingzhu.isActive(self)
+    if mingzhu and self.floor == 15 then challenge.observer:watchQiShu() end
     if self.blueprint then
         self.pendingRecovery = Blueprint.recovery(stage, challenge.bosses)
     else
@@ -813,6 +815,38 @@ function Palace:onStageReady(challenge)
     end
     log(("spawned floor=%d stage=%d/%d count=%d roster=%s"):format(self.floor, challenge.stageIndex,
         #challenge.entry.stages, #challenge.bosses, table.concat(units, ",")))
+end
+
+-- Let any present partner finish fighting. If death was never confirmed,
+-- reopen just the missing slots once, without restarting the floor or
+-- granting a kill, free supplies, fresh time or a new no-hit attempt.
+function Palace:recoverQiShu(challenge, sample, now)
+    if self.floor ~= 15 or not Mingzhu.isActive(self) then return false end
+    local index = challenge.stageIndex
+    local stage = challenge.entry.stages[index]
+    local missing = {}
+    for slot, record in ipairs(challenge.observer.currentRecords) do
+        if not record.dead then
+            if not record.absent then return true end
+            missing[#missing+1] = stage.members[slot]
+        end
+    end
+    if #missing == 0 then return false end
+    self:closeRecovery()
+    self.engagement = {notice="正在恢复意外离场的首领"}
+    if stage.qiShuRetry then
+        self:failOpening(challenge, "灭法之法首领再次异常离场")
+        return true
+    end
+    local retry = {}
+    for k, v in pairs(stage) do retry[k] = v end
+    retry.members, retry.qiShuRetry = missing, true
+    self.qiShuDamaged = self.qiShuDamaged or sample.damageTaken ~= 0
+    self.relaySpent, self.relayFrozen = self:currentFloorTime(challenge, now), true
+    log(("recovering unconfirmed departure floor=15 stage=%d count=%d"):format(index, #missing))
+    challenge:resetPalaceOpening({attempt=1})
+    challenge.entry.stages[index] = retry
+    return true
 end
 
 function Palace:failOpening(challenge, reason)
@@ -956,6 +990,7 @@ function Palace:engage(challenge, pawn, now, gameNow)
         if challenge.status == "waiting" then challenge.status, challenge.message = "ready", "敌人已接战" end
         if self.floor == 1 and not self.blueprint and not self.practiceFloor and not self.testRange then Progress.discard(self.path) end
         if not self.fade then self.clockReadyAt = gameNow end
+        if challenge.entry.stages[challenge.stageIndex].qiShuRetry then self.relayFrozen = false end
         self:reveal(now)
         self:playMusic(challenge, now)
         log("opening combat engaged; floor=" .. self.floor .. "; count=" .. #challenge.bosses)
@@ -1016,12 +1051,13 @@ function Palace:clearRound(challenge, sample, now, realNow)
     end
     local spent = self:currentFloorTime(challenge, sample.endedAt or now)
     self.milliseconds = self.milliseconds + spent
-    local noDamage = sample.damageTaken == 0
+    local noDamage = sample.damageTaken == 0 and not self.qiShuDamaged
     local clearKind = boss and (Timer.bossClearKinds[#challenge.entry.stages] or "bossClear") or "clear"
     local clearBonus = 0
     if not self.blueprint and not self.practiceFloor then
-        clearBonus = Timer.queueReward(self.rewards, clearKind, realNow)
-        if noDamage then clearBonus = clearBonus + Timer.queueReward(self.rewards, "clean", realNow) end
+        local mingzhu = Mingzhu.isActive(self)
+        clearBonus = Timer.queueReward(self.rewards, clearKind, realNow, mingzhu)
+        if noDamage then clearBonus = clearBonus + Timer.queueReward(self.rewards, "clean", realNow, mingzhu) end
     end
     self.rewardMilliseconds = self.rewardMilliseconds + clearBonus
     local reward = self.combatBonus + clearBonus
@@ -1059,6 +1095,9 @@ function Palace:closePreload(reason)
 end
 
 function Palace:finish(challenge, now, result, realNow, timedOut)
+    -- An observer can report a lethal hit after beforeTick (including a phase
+    -- transition). Keep this tick from committing a still-pending HP event.
+    if result == "failure" and not timedOut and self.pendingDeath and not self.playerDied then return end
     self:closeRecovery()
     Station.close(self)
     self:closePreload("settlement")
@@ -1143,11 +1182,11 @@ function Palace:finish(challenge, now, result, realNow, timedOut)
         end
         if shouldDiscard and (recorded or result ~= "success") then
             local discarded, why = pcall(Progress.discard, self.path, self.blueprint ~= nil)
-            if not discarded then log("checkpoint cleanup: " .. tostring(why)) end
+            if discarded then self.checkpointFloor = nil else log("checkpoint cleanup: " .. tostring(why)) end
         end
     end
     if self.mingzhuMoYuan then self.mingzhuMoYuan:close(); self.mingzhuMoYuan = nil end
-    self.state, self.result = "result", result
+    self.state, self.result, self.pendingDeath = "result", result, nil
     if self.defense then self.defense:close(); self.defense = nil end
     self:closeCombatAwards()
     if self.music then self.music:finish(realNow or self.lastRealNow or 0) end
@@ -1317,15 +1356,24 @@ function Palace:beforeTick(challenge, gameplay, system, pawn, now, realNow)
         assert(self.menu:update(realNow), "血宫系统菜单已离开当前角色")
         return true
     end
-    if self.pawnAddress and (self.playerDied or pawn:GetAddress() ~= self.pawnAddress or dead(pawn)) then
-        if self.arenaEntered and (self.playerDied or valid(self.pawn) and dead(self.pawn)) then
+    if self.pawnAddress then
+        local replaced = pawn:GetAddress() ~= self.pawnAddress
+        local life = self.arenaEntered and Progress.playerState(self, self.pawn, now, replaced, log)
+        if life == "dead" then
+            self.playerDied = true
             self:finish(challenge, now, "failure", realNow)
-        else
+            return true
+        elseif replaced or (not self.arenaEntered and dead(pawn)) then
             self.arenaEntered = false
             challenge:queueAction("palace-exit")
             challenge:updateMenuOnly(gameplay, system, pawn, now)
+            return true
+        elseif life == "pending" or life == "unavailable" then
+            -- No pause or stage transition during a rebirth. The ordinary
+            -- challenge timer, including blueprint limits, still runs.
+            if self.state == "combat" then self:checkTime(challenge, now, realNow) end
+            return true
         end
-        return true
     end
     challenge.difficulty = challenge.difficulty or require("GameplayDifficulty").new(pawn, self.difficulty)
     assert(challenge.difficulty:update(pawn) ~= false, "血宫难度已离开当前角色")
@@ -1556,9 +1604,11 @@ function Palace:onMapPre(challenge)
     self:closePreload("map-change")
     stopOpeningWatch(self.engagement)
     -- Stock respawn can replace the pawn between service ticks.
+    local now = challenge.lastPalaceTime or self.lastGameNow or 0
     if self.state ~= "result" and self.state ~= "opening-failed" and self.arenaEntered
-        and (self.playerDied or valid(self.pawn) and dead(self.pawn)) then
-        self:finish(challenge, challenge.lastPalaceTime or 0, "failure")
+        and Progress.playerState(self, self.pawn, now, true, log) == "dead" then
+        self.playerDied = true
+        self:finish(challenge, now, "failure")
     end
 end
 

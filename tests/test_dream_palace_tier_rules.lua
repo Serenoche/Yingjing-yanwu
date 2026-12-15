@@ -99,4 +99,50 @@ Progress.save(assist, 2, 20, gear, skills, true, nil, nil, 0, nil, nil, {tier="e
 stats.Health.CurrentValue, medicine.CurrentTime = 100, 0
 Resources.restore(pawn, session, nil, Progress.load(assist, true, nil, "entry").assistRest)
 assert(stats.Health.CurrentValue == 4 and medicine.CurrentTime == 2)
+
+-- Both types of partial rest share the same resource row. A native bar
+-- write may round, fail, or convert a full bar into another usable charge.
+local practice = require("PracticeMode")
+local write = practice.setAttributeValue
+for _, tier in ipairs({"mingzhu", "entry"}) do
+    for _, mode in ipairs({"exact", "rounded", "converted", "rejected"}) do
+        local charge = mode == "converted" and 100 or 45.375
+        stats.UltimateChargeCount.CurrentValue, stats.UltimateCharge.CurrentValue = 1, charge
+        local resourceRow = Resources.capture(pawn, bp, tier)
+        local saved = Resources.decode(resourceRow, tier)
+        stats.UltimateCharge.CurrentValue, stats.SpiritShadow.CurrentValue, medicine.CurrentTime = 0, 0, 0
+        local writes, blocked = 0, true
+        practice.setAttributeValue = function(player, field, value)
+            if field == "SpiritShadow" and blocked then return end
+            if field == "UltimateCharge" then
+                writes = writes + 1
+                if mode == "rejected" then error("native write failed") end
+                if mode == "rounded" then value = math.floor(value) end
+                if mode == "converted" then
+                    stats.UltimateChargeCount.CurrentValue = stats.UltimateChargeCount.CurrentValue + 1
+                    value = 0
+                end
+            end
+            write(player, field, value)
+        end
+        local ok, why = pcall(Resources.restore, pawn, session, nil, saved)
+        assert(not ok and why:find("SpiritShadow", 1, true), tostring(why))
+        blocked = false
+        Resources.restore(pawn, session, nil, saved)
+        assert(writes == 1 and stats.UltimateChargeCount.CurrentValue == 1)
+        assert(stats.SpiritShadow.CurrentValue == 4 and medicine.CurrentTime == 2)
+        assert(stats.UltimateCharge.CurrentValue == (mode == "exact" and charge or mode == "rounded" and 45 or 0))
+        assert(saved.UltimateCharge == charge)
+        -- A fresh resume of the same file gets a fresh attempt.
+        practice.setAttributeValue = write
+        Resources.restore(pawn, session, nil, Resources.decode(resourceRow, tier))
+        assert(stats.UltimateCharge.CurrentValue == charge)
+    end
+end
+local required = Resources.decode(row, "mingzhu")
+practice.setAttributeValue = noop
+stats.Health.CurrentValue, stats.UltimateChargeCount.CurrentValue = required.Health, 0
+local ok, why = pcall(Resources.restore, pawn, session, nil, required)
+assert(not ok and why:find("UltimateChargeCount", 1, true), "usable charges must still be verified")
+practice.setAttributeValue = write
 print("PASS all tier floors, checkpoint writes, resource restores, death, overtime, and legacy checkpoint rotation")

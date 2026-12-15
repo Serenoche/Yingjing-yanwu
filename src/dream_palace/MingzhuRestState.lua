@@ -73,17 +73,54 @@ function State.decode(row, tier)
     return saved
 end
 
+-- A decoded snapshot belongs to one resume. Skip a failed bar write across
+-- retries without retaining the snapshot or changing the saved resources.
+local skippedCharge = setmetatable({}, { __mode = "k" })
+local function restoreCharge(pawn, stats, setter, saved)
+    if skippedCharge[saved] then return end
+    local target, actual, maximum
+    local ok, reason = pcall(function()
+        maximum = amount(stats.UltimateCharge_Max.CurrentValue)
+        target = math.min(saved.UltimateCharge, maximum)
+        if math.abs(stats.UltimateCharge.CurrentValue - target) > .01 then
+            setter(pawn, "UltimateCharge", target)
+        end
+        actual = stats.UltimateCharge.CurrentValue
+        assert(math.abs(actual - target) <= .05, "readback mismatch")
+    end)
+    if not ok then
+        skippedCharge[saved] = true
+        print(("[PBZBloodyPalace] resume skipped UltimateCharge saved=%s target=%s actual=%s max=%s reason=%s\n")
+            :format(tostring(saved.UltimateCharge), tostring(target), tostring(actual), tostring(maximum), tostring(reason)))
+    end
+end
+
+local function restoreRequired(pawn, stats, setter, field, target)
+    if math.abs(stats[field].CurrentValue - target) > .01 then setter(pawn, field, target) end
+    assert(math.abs(stats[field].CurrentValue - target) <= .05, "浊梦存点资源回读不符：" .. field)
+end
+
 function State.restore(pawn, session, controller, saved)
     local backpack = session:backpack(pawn)
     local stats = pawn.AttributeSetBase
     local setter = require("PracticeMode").setAttributeValue
+    local countTarget
     for _, fields in ipairs({pools, buildup}) do
         for _, field in ipairs(fields) do
-            local target = saved[field]
-            if fields == pools then target = math.min(target, amount(stats[field .. "_Max"].CurrentValue)) end
-            assert(field ~= "Health" or target > 0, "等待浊梦角色生命上限")
-            if math.abs(stats[field].CurrentValue - target) > .01 then setter(pawn, field, target) end
-            assert(math.abs(stats[field].CurrentValue - target) <= .05, "浊梦存点资源回读不符：" .. field)
+            if field == "UltimateCharge" then
+                restoreCharge(pawn, stats, setter, saved)
+                -- Native conversion can reset the bar and award a stock.
+                -- Keep the original stock count subject to strict verification.
+                if not (math.abs(stats.UltimateChargeCount.CurrentValue - countTarget) <= .05) then
+                    restoreRequired(pawn, stats, setter, "UltimateChargeCount", countTarget)
+                end
+            else
+                local target = saved[field]
+                if fields == pools then target = math.min(target, amount(stats[field .. "_Max"].CurrentValue)) end
+                assert(field ~= "Health" or target > 0, "等待浊梦角色生命上限")
+                restoreRequired(pawn, stats, setter, field, target)
+                if field == "UltimateChargeCount" then countTarget = target end
+            end
         end
     end
     assert(backpack:GetCurrentShaqiWeaponBulletNum() == saved.ammo, "浊梦暗器弹量与存点不符")

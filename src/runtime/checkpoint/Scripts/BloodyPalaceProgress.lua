@@ -2,6 +2,7 @@ local Roster = require("BloodyPalaceRoster")
 local Encounters = require("EncounterCatalog")
 local PressurePolicy = require("DreamPalacePressurePolicy")
 local Balance = require("DreamPalaceBalance")
+local Signals = require("ChallengeSignals")
 local Progress = { playerCycle = Roster.playerCycle, difficulty = require("DreamPalaceProfile").combatDifficulty,
     count = #Roster.waves, testRange = Roster.testRange, performanceTrace = Roster.performanceTrace == true }
 
@@ -235,20 +236,76 @@ function Progress.discard(path, verifiedBlueprint)
     end
 end
 
+-- Health Post Func can run before the passive applies its action tag. A zero
+-- crossing starts observation only. The normal settlement owns save cleanup.
+-- Use game seconds so a pause or hit stop cannot exhaust the handoff window.
+local DEATH_HANDOFF, ZERO_ONLY = 0.5, 1.5
+
+local function pendingDeath(palace, pawn, dead, log)
+    local pending = palace.pendingDeath or {}
+    palace.pendingDeath = pending
+    pending.dead = dead
+    local tag = Signals.playerRebirth(pawn)
+    if tag then
+        if pending.tag ~= tag then
+            log(("death deferred; floor=%s; tag=%s"):format(tostring(palace.floor), tag))
+        end
+        pending.tag, pending.since = tag, nil
+    end
+    return pending, tag
+end
+
+local function nativeDead(pawn)
+    local asc = pawn.AbilitySystemComponent
+    return asc and asc:IsValid() and asc:GetGameplayTagCount({ TagName = FName("CharacterState.Dead") }) > 0
+end
+
+-- Shared by the service tick and the last look at the old pawn on travel.
+-- Never transfer an old pawn's zero HP or remaining grace to its replacement.
+function Progress.playerState(palace, pawn, now, departing, log)
+    local previous = palace.pendingDeath
+    if not pawn or not pawn:IsValid() or (departing and pawn:IsActorBeingDestroyed()) then
+        if departing and previous and previous.dead and not previous.tag then return "dead" end
+        return "unavailable"
+    end
+    local dead = nativeDead(pawn)
+    local attrs = pawn.AttributeSetBase
+    local hp = attrs and attrs:IsValid() and attrs.Health.CurrentValue or nil
+    if not dead and (not hp or hp > 0) then
+        if previous and hp then
+            palace.pendingDeath = nil
+            log(("death cancelled; floor=%s; hp=%.2f"):format(tostring(palace.floor), hp))
+        end
+        return previous and not hp and "pending" or "alive"
+    end
+    local pending, active = pendingDeath(palace, pawn, dead, log)
+    if active then return "pending" end
+    -- A map exit may be the native death respawn. Zero HP alone is ambiguous
+    -- on teardown, particularly during a handoff from action to recovery.
+    if departing and dead and not pending.tag then return "dead" end
+    pending.since = pending.since or now
+    if now - pending.since < (dead and DEATH_HANDOFF or ZERO_ONLY) then return "pending" end
+    return "dead"
+end
+
 function Progress.watchDeath(palace, pawn, log)
     if palace.practiceFloor or palace.testRange or (palace.tier and palace.tier.assist)
         or type(RegisterHook) ~= "function" then return end
     local address = pawn:GetAddress()
     local ok, pre, post = pcall(RegisterHook, PLAYER_HEALTH, function(context, after, before)
-        if palace.closed or not palace.arenaEntered or palace.state == "result" or palace.playerDied then return end
+        if palace.closed or not palace.arenaEntered or palace.state == "result" then return end
         local observed, reason = pcall(function()
             local actor = context:get()
-            if not actor:IsValid() or actor:GetAddress() ~= address or actor:IsActorBeingDestroyed()
-                or after:get() > 0 or before:get() <= 0 or actor.AttributeSetBase.Health.CurrentValue > 0 then return end
-            -- The game can quit or replace the pawn before the next service tick.
-            palace.playerDied = true
-            Progress.discard(palace.path, palace.blueprint ~= nil)
-            palace.checkpointFloor = nil
+            if not actor:IsValid() or actor:GetAddress() ~= address or actor:IsActorBeingDestroyed() then return end
+            if after:get() > 0 then
+                -- A second lethal hit may arrive before the next service tick.
+                if palace.pendingDeath and actor.AttributeSetBase.Health.CurrentValue > 0 then
+                    palace.pendingDeath = nil
+                    log(("death cancelled; floor=%s; hp=%.2f"):format(tostring(palace.floor), after:get()))
+                end
+            elseif before:get() > 0 and actor.AttributeSetBase.Health.CurrentValue <= 0 then
+                pendingDeath(palace, actor, nativeDead(actor), log)
+            end
         end)
         if not observed then log("checkpoint death notification: " .. tostring(reason)) end
     end)

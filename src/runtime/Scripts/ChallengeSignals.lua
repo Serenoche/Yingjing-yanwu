@@ -9,6 +9,7 @@ local AI_CLASS = "/Script/SGameAI.SGameAIComponent"
 local AI_STATES = "/Script/SGameAI.Default__SGameAIStateUtils"
 local HEALTH_HOOK = "/Game/RenewalContent/Prototypes/Character/BP_RenewalPlayer.BP_RenewalPlayer_C:Health Post Func"
 local BOSS_DESTROY_HOOK = "/Script/TensionMeter.TensionWorldSubsystem:OnBossDestroyed"
+local NPC_EVENT = "/Game/RenewalContent/Prototypes/Character/BP_RenewalNPC.BP_RenewalNPC_C:"
 local EVENT_HEADER = "session_idx,boss,event_time,outcome,source_event,base_w,final_w,routed_dim,clamped"
 local PERFECT_GUARD = "Outcome.Defense.PerfectDeflect"
 local PERFECT_DODGE = "Outcome.Dodge.PerfectDodge"
@@ -320,19 +321,51 @@ local function sampleTelemetry(observer, record, active)
     return available
 end
 
+-- On floor 15 a defeated partner can lose its attributes and death tags
+-- between observer reads. Keep the evidence on the current wave record,
+-- but never settle a live actor from a tentative notification alone.
+function Observer:watchQiShu()
+    if self.qiShuHooks then return end
+    self.qiShuHooks = {}
+    if type(RegisterHook) ~= "function" or type(UnregisterHook) ~= "function" then return end
+    local function watch(event, cancelled)
+        local path = NPC_EVENT .. event
+        if not valid(StaticFindObject(path)) then return end
+        local pre, post = RegisterHook(path, function(context)
+            if self.closed then return end
+            pcall(function()
+                local actor = unpackParameter(context)
+                if not valid(actor) then return end
+                local record = self.recordsByAddress[actor:GetAddress()]
+                if not record or record.stage ~= self.stageCount or record.dead
+                    or actor:GetFName():ToString() ~= record.name or worldAddress(actor) ~= self.world then return end
+                record.deathHint, record.deathCancelled = not cancelled, cancelled
+            end)
+        end)
+        self.qiShuHooks[#self.qiShuHooks + 1] = {path, pre, post}
+    end
+    pcall(watch, "On Dead Cancel", true)
+    if #self.qiShuHooks > 0 then pcall(watch, "On Dead", false) end
+end
+
 local function startBossDestroyHook(observer)
     if type(RegisterHook) ~= "function" or not valid(StaticFindObject(BOSS_DESTROY_HOOK)) then return end
     local pre, post = RegisterHook(BOSS_DESTROY_HOOK, function(_, actorParam)
         pcall(function()
             if observer.closed or not observer.engaged then return end
             local actor = unpackParameter(actorParam)
-            if not actor then return end
+            if not valid(actor) then return end
             local record = observer.recordsByAddress[actor:GetAddress()]
             if not record then return end
+            if observer.qiShuHooks and actor:GetFName():ToString() ~= record.name then return end
             if not isDead(actor, observer.deadTag) then
                 -- Native removal can arrive after the ability component is gone.
                 -- Preserved zero health is evidence only at this removal event.
-                local hp = record.groupSize > 1 and health(actor) or nil
+                local hp = (record.groupSize > 1 or observer.qiShuHooks) and health(actor) or nil
+                if observer.qiShuHooks then
+                    if hp and hp > 0 then record.deathHint = nil end
+                    if record.deathCancelled then return end
+                end
                 if hp == nil or hp > 0 then return end
             end
             local gameplay = StaticFindObject("/Script/Engine.Default__GameplayStatics")
@@ -377,8 +410,25 @@ function Signals.new(pawn, boss, telemetryCsvPath)
     return Signals.newEncounter(pawn, { boss }, telemetryCsvPath)
 end
 
+-- Only the two player actions and their recovery effects indicate a live
+-- rebirth. Equipped passives, field buffs and awakening can outlast the charge.
+local REBIRTH_TAGS = {
+    "Ability.Action.Hun.HeiMoShang.Reborn",
+    "CharacterState.AbilityState.HeiMoShang.RebornRecovery",
+    "Ability.Action.Hun.XuKongHuaShan.Reborn",
+    "CharacterState.AbilityState.XuKongHuaShan.RebornRecovery",
+}
+
+function Signals.playerRebirth(pawn)
+    local asc = valid(pawn) and pawn.AbilitySystemComponent or nil
+    if not valid(asc) then return end
+    for _, name in ipairs(REBIRTH_TAGS) do
+        if asc:GetGameplayTagCount({ TagName = FName(name) }) > 0 then return name end
+    end
+end
+
 function Observer:playerDead()
-    return isDead(self.pawn, self.deadTag)
+    return isDead(self.pawn, self.deadTag) and not Signals.playerRebirth(self.pawn)
 end
 
 function Observer:setBosses(bosses, finalStage)
@@ -434,6 +484,19 @@ function Observer:read(now)
     for _, record in ipairs(self.currentRecords) do
         local present = worldAddress(record.actor) == self.world
         if present and isDead(record.actor, self.deadTag) then markDead(self, record, now) end
+        if self.qiShuHooks and not record.dead then
+            record.absent = not present
+            if present then
+                local hp = health(record.actor)
+                if hp and hp > 0 then
+                    record.deathHint, record.deathCancelled = nil, nil
+                elseif hp and not record.deathCancelled then
+                    record.deathHint = true
+                end
+            elseif record.deathHint then
+                markDead(self, record, now)
+            end
+        end
         if not present and not record.dead then bossMissing = true end
         local active = false
         if canObserveTelemetry and present then
@@ -526,6 +589,10 @@ end
 function Observer:close()
     if self.closed then return end
     self.closed = true
+    for _, hook in ipairs(self.qiShuHooks or {}) do
+        pcall(UnregisterHook, hook[1], hook[2], hook[3])
+    end
+    self.qiShuHooks = nil
     if self.healthHook and type(UnregisterHook) == "function" then
         pcall(UnregisterHook, HEALTH_HOOK, self.healthHook[1], self.healthHook[2])
     end

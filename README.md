@@ -4,6 +4,15 @@
 
 An unofficial Phantom Blade Zero arena mod with testing, practice, boss challenges, the 101-floor Dream Palace, shareable player-built challenges, and Theater for staging and photographing combat.
 
+## 2.3.1 更新
+
+- 修复冥主第 15 层「灭法之法」击败一名首领后，另一名首领消失、战斗无法继续的问题。正式挑战和单层热身均生效。
+- 浊梦「冥主」正式挑战中，完美格挡、完美闪避、精准处理红蓝光和整层无伤的加时翻倍。首领层通关额外增加 10 秒，每层只结算一次。
+- 修复黑魔伤、虚空华扇触发复活时提前判负的问题。浊梦会保留当前存点，复活成功后可继续战斗。
+- 修复浊梦续档时大招蓄力条恢复失败导致传送门无法开启的问题。遇到这种情况，游戏会保留当前蓄力进度，继续恢复其他资源。
+
+[下载 2.3.1 安装包](https://github.com/Serenoche/Yingjing-yanwu/releases/tag/v2.3.1) · [完整更新说明](docs/RELEASE_NOTES_2.3.1.md)
+
 ## 2.3.0 更新
 
 新增「剧院」。在「影境演武 → 浊梦」下方选择「剧院」，可以单独拍摄主角、召唤杂兵，或指定首领演出招式。按 **F3** 切换速度，**F7** 定格拍照，拍照时按 **P** 微调动作。已安装早期 2.3.0 的玩家请下载本次整合包并覆盖升级，建议使用随包的 UE4SS 4.0.0。
@@ -103,7 +112,7 @@ An unofficial Phantom Blade Zero arena mod with testing, practice, boss challeng
 
 ## 获取与构建
 
-这是 **影境演武 2.3.0 正式版源码**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
+这是 **影境演武 2.3.1 源码**。完整 MOD 安装包需要额外准备游戏资源、演武预设和匹配的 UE4SS。源码、组件编译及载荷暂存从这里开始。 [源码范围](docs/SOURCE_SCOPE.md)
 
 浊梦结算配乐调用玩家本机的《赤黑诀别》。新增素材优先调用游戏原版资源或使用自制素材，见 [发行素材约定](docs/SOURCE_SCOPE.md#发行素材)。
 

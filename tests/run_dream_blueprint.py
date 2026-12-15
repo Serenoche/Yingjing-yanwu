@@ -1,4 +1,4 @@
-"""Run the blueprint tests with Lua 5.4 (or Python's lupa.lua54).
+"""Run blueprint and shared Dream Palace checkpoint tests with Lua 5.4 or lupa.lua54.
 
     python tests/run_dream_blueprint.py
     python tests/run_dream_blueprint.py --scripts path/to/staged/Scripts
@@ -46,7 +46,12 @@ def main():
             _, _, modules = load_runtime_sources()
             scripts = scratch / "Scripts"
             write_files(scripts, modules)
-        for test in sorted(TESTS.glob("test_dream_blueprint_*.lua")):
+        tests = sorted(TESTS.glob("test_dream_blueprint_*.lua"))
+        tests.extend(TESTS / name for name in (
+            "test_dream_palace_balance.lua", "test_dream_palace_rebirth.lua", "test_dream_palace_tier_rules.lua",
+            "test_dream_palace_rewards.lua", "test_mingzhu_qishu.lua",
+        ))
+        for test in tests:
             account = scratch / test.stem
             account.mkdir()
             run_test(test, scripts, account, lua)

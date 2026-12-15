@@ -140,7 +140,7 @@
       },
       "BloodyPalace.lua": {
         "source": "src/runtime/checkpoint/Scripts/BloodyPalace.lua",
-        "sha256": "9fa0db8fd776fe78245420b488ae89447584fc42f987be66ab9a37e9cbaea4a0"
+        "sha256": "161fa598644dfe590a9ba7f61a1483cace0c970bb8d9eb46ddde133a4e69ef00"
       },
       "BloodyPalaceEnding.lua": {
         "source": "src/runtime/checkpoint/Scripts/BloodyPalaceEnding.lua",
@@ -208,7 +208,7 @@
       },
       "BloodyPalaceProgress.lua": {
         "source": "src/runtime/checkpoint/Scripts/BloodyPalaceProgress.lua",
-        "sha256": "7f609d42c44e04826900d186f971d412b3a0a01def7516a632c130d36c9b2082"
+        "sha256": "cd170c5b2afe4b3f929165b20dbfba84b7de0f5e1a7020850f3940e8f5da8841"
       },
       "BloodyPalaceRoster.lua": {
         "source": "src/runtime/release_210/checkpoint/BloodyPalaceRoster.lua",
@@ -228,7 +228,7 @@
       },
       "Challenge.lua": {
         "source": "src/runtime/release_210/checkpoint/Challenge.lua",
-        "sha256": "9ba576612596adad41752f5d62583198264edc8175b7b48242ef855b800c8552"
+        "sha256": "e29c2bf542f6d6c0fc13a707b8bd18e53e2adbfa4252b0c63c81f5c3c25dcfc9"
       },
       "ChallengeLoadout.lua": {
         "source": "src/runtime/Scripts/ChallengeLoadout.lua",
@@ -244,7 +244,7 @@
       },
       "ChallengeSignals.lua": {
         "source": "src/runtime/Scripts/ChallengeSignals.lua",
-        "sha256": "857af6f8b600877d44d182729fe4ce48788929715ad35687c02ccf70080896c7"
+        "sha256": "06ea9a3bf5f711395518efdcd55b71bbe48f81b952c4326fa2ae8db411d13d50"
       },
       "ChallengeTarget.lua": {
         "source": "src/runtime/release_210/checkpoint/ChallengeTarget.lua",
@@ -380,7 +380,7 @@
       },
       "DreamPalaceTimer.lua": {
         "source": "src/runtime/checkpoint/Scripts/DreamPalaceTimer.lua",
-        "sha256": "6e492fc838313c8abfce2385f050b512ad4d89cfa5432633d9eca3641bd382b6"
+        "sha256": "6f3530764f8487835c4e20752b21db05c074eef45c4d464ba31f9f900ec3ea44"
       },
       "DreamPalaceUI.lua": {
         "source": "src/runtime/release_210/checkpoint/DreamPalaceUI.lua",
@@ -576,7 +576,7 @@
       },
       "MingzhuRestState.lua": {
         "source": "src/dream_palace/MingzhuRestState.lua",
-        "sha256": "d287b8f4ea465a181240206e3f808475a5c406c26158a1a9950e98d2c809920c"
+        "sha256": "f1bf9516512b080494fff1fa55b2dbe4354ba12fb88e95fd8ea10e3b1ef3991a"
       },
       "MingzhuRoster.lua": {
         "source": "src/dream_palace/MingzhuRoster.lua",
@@ -896,7 +896,7 @@
       },
       "main.lua": {
         "source": "src/runtime/release_210/checkpoint/main.lua",
-        "sha256": "4200aa552c6b8c5a66823a668821fa46cf132705464afa027df9fce7efc2ecce"
+        "sha256": "f243301f69f78f59296b6d014d483001264ffa17e09b5f5f2ea203a6a0477a45"
       }
     }
   },

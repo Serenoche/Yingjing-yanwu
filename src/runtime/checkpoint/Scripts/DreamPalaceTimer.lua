@@ -15,6 +15,15 @@ Timer.rewardLabels = { precision = "精准处理", execution = "处决奖励",
     clear = "通关奖励", clean = "无伤奖励" }
 Timer.bossClearKinds = { [1] = "bossClear", [2] = "bossRelayClear", [5] = "finalRelayClear" }
 
+-- Overrides are per run. Keep the shared values intact when switching tiers.
+local mingzhuRewards = {}
+for _, kind in ipairs({"guard", "dodge", "precision", "clean"}) do
+    mingzhuRewards[kind] = Timer.rewardValues[kind] * 2
+end
+for _, kind in pairs(Timer.bossClearKinds) do
+    mingzhuRewards[kind] = Timer.rewardValues[kind] + 10000
+end
+
 local ENTER, EXIT = .22, .18
 
 function Timer.visibleReward(queue, now)
@@ -33,8 +42,8 @@ function Timer.visibleReward(queue, now)
     end
 end
 
-function Timer.queueReward(queue, kind, now)
-    local amount = assert(Timer.rewardValues[kind], "unknown countdown reward")
+function Timer.queueReward(queue, kind, now, mingzhu)
+    local amount = mingzhu and mingzhuRewards[kind] or assert(Timer.rewardValues[kind], "unknown countdown reward")
     Timer.visibleReward(queue, now)
     queue[#queue + 1] = { kind = kind, amount = amount, at = now, start = now, brief = #queue > 0 }
     return amount

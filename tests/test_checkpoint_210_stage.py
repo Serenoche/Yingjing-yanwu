@@ -67,16 +67,17 @@ class Checkpoint210StageTests(unittest.TestCase):
             local_manifest = Path(tmp) / "manifest.json"
             profile["runtimeManifest"] = str(local_manifest)
             with patch.object(stage_checkpoint_210, "PROFILE", path):
-                for version in ("2.2.2", "2.3.0"):
+                for version in ("2.2.2", "2.3.0", "2.3.1"):
                     profile["version"] = version
                     profile["runtimeModules"]["checkpoint"] = len(modules)
                     write_json(path, profile)
                     write_json(local_manifest, manifest)
                     _, _, verified = stage_checkpoint_210.load_runtime_sources()
                     self.assertEqual(verified.keys(), modules.keys())
-                    required = blueprints + moves + theater if version == "2.3.0" else blueprints
+                    has_practice_moves = version.startswith("2.3.")
+                    required = blueprints + moves + theater if has_practice_moves else blueprints
                     self.assertEqual(set(moves).intersection(stage_checkpoint_210.checkpoint_extras(version)),
-                                     set(moves) if version == "2.3.0" else set())
+                                     set(moves) if has_practice_moves else set())
                     for name in required:
                         with self.subTest(version=version, missing=name):
                             entry = modules.pop(name)
@@ -153,6 +154,7 @@ class Checkpoint210StageTests(unittest.TestCase):
             runtime = json.loads((ROOT / profile["runtimeManifest"]).read_bytes())
             checkpoint = runtime["flows"]["checkpoint"]
             self.assertTrue(BOSS_FIXES <= checkpoint.keys())
+            self.assertTrue({"BloodyPalace.lua", "BloodyPalaceProgress.lua", "ChallengeSignals.lua"} <= checkpoint.keys())
             backgrounds = Path(tmp) / "menu-backgrounds"
             backgrounds.mkdir()
             for name in stage_checkpoint_210.MENU_BACKGROUNDS:

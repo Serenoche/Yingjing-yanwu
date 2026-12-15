@@ -1,4 +1,4 @@
--- Run against a staged runtime with TEST_ROOT set to a disposable directory.
+-- Pass a disposable directory as the first argument or set TEST_ROOT.
 local Balance = require("DreamPalaceBalance")
 local Progress = require("BloodyPalaceProgress")
 local Roster = require("BloodyPalaceRoster")
@@ -193,7 +193,7 @@ local deathHook, unregistered
 RegisterHook = function(_, callback) deathHook = callback; return 1, 2 end
 UnregisterHook = function(_, before, after) assert(before == 1 and after == 2); unregistered = true end
 local function parameter(value) return { get = function() return value end } end
-local path = TEST_ROOT .. "/lethal-health.tsv"
+local path = (TEST_ROOT or assert(...)) .. "/lethal-health.tsv"
 local gear = { mainWeapons = { "tang", false }, shadowWeapons = { false, false },
     accessories = { false, false, false, false, false, false }, medicines = { false, false } }
 Progress.save(path, 20, 1000, gear, { HeiShi8 = 10 }, false)
@@ -211,7 +211,11 @@ deathHook(parameter(player), parameter(0), parameter(10))
 assert(Progress.load(path).cleared == 40)
 player.AttributeSetBase.Health.CurrentValue = 0
 deathHook(parameter(player), parameter(0), parameter(10))
-assert(palace.playerDied and not palace.checkpointFloor and not Progress.load(path))
+assert(palace.pendingDeath and not palace.playerDied and palace.checkpointFloor == 40)
+assert(Progress.load(path).cleared == 40)
+assert(Progress.playerState(palace, player, 1, false, error) == "pending")
+assert(Progress.playerState(palace, player, 3, false, error) == "dead")
+assert(Progress.load(path).cleared == 40, "only settlement can invalidate a checkpoint")
 stop()
 assert(unregistered)
 assert(not Progress.watchDeath({ tier = { assist = true } }, player, error))

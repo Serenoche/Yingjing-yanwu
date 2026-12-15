@@ -2332,6 +2332,8 @@ function Challenge:tick(gameplay, system, pawn, now)
         end
         if pending then return end
     end
+    if sample.bossMissing and not sample.bossDead and self.palace
+        and self.palace:recoverQiShu(self, sample, now) then return end
     assert(not sample.bossMissing or sample.bossDead, "挑战首领已意外离场")
     if sample.bossDead then
         if self.arenaLimitParts and self.arenaLimits.noHit then
